@@ -1,0 +1,211 @@
+/// Procedural material textures. Each layer is a pure function of (u, v) that repeats every unit, so
+/// it can be tested at any point and baked at any size.
+namespace drive
+
+/// One point of a material, before packing.
+@derive(Copy)
+pub struct Texel {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    /// Brick: how much the wall tint applies. Rust and scratches: how much the layer covers.
+    pub mask: f32
+    /// 0..1, turned into the normal map.
+    pub height: f32
+    pub roughness: f32
+    pub metallic: f32
+}
+
+@derive(Copy, Eq)
+@repr(u8)
+pub enum TextureLayer {
+    Brick
+    Rust
+    Scratch
+}
+
+/// Two RGBA8 images per layer, layers stored one after the other.
+pub struct TextureMaps {
+    /// Colour and mask.
+    pub albedo: Vec<u8>
+    /// Normal x and y, roughness, metallic.
+    pub surface: Vec<u8>
+}
+
+pub fn TextureLayer.sample(layer: TextureLayer, u: f32, v: f32) -> Texel {
+    match layer {
+        .Brick => brick(u, v),
+        .Rust => rust(u, v),
+        .Scratch => scratch(u, v),
+    }
+}
+
+/// How steep the height field is when read as a surface.
+priv fn TextureLayer.relief(layer: TextureLayer) -> f32 {
+    match layer {
+        .Brick => 9.0,
+        .Rust => 5.0,
+        .Scratch => 3.0,
+    }
+}
+
+priv fn lattice(x: i64, y: i64, seed: u64) -> f32 {
+    (std.rand.splitmix_word(seed, (x * 4099 + y).to_u64()) >> 40).to_f32() / 16777216.0
+}
+
+priv fn smooth(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Value noise in 0..1 that repeats every `px` by `py` lattice cells.
+priv fn noise(u: f32, v: f32, px: i64, py: i64, seed: u64) -> f32 {
+    let x = u * px.to_f32()
+    let y = v * py.to_f32()
+    let fx = x.floor()
+    let fy = y.floor()
+    let x0 = wrap(fx.to_i64(), px)
+    let y0 = wrap(fy.to_i64(), py)
+    let x1 = wrap(x0 + 1, px)
+    let y1 = wrap(y0 + 1, py)
+    let tx = smooth(x - fx)
+    let ty = smooth(y - fy)
+    let low = lattice(x0, y0, seed) * (1.0 - tx) + lattice(x1, y0, seed) * tx
+    let high = lattice(x0, y1, seed) * (1.0 - tx) + lattice(x1, y1, seed) * tx
+    low * (1.0 - ty) + high * ty
+}
+
+priv fn wrap(i: i64, period: i64) -> i64 { (i % period + period) % period }
+
+/// Layered noise starting at `period` cells across; each octave doubles the detail.
+priv fn fractal(u: f32, v: f32, period: i64, octaves: u64, seed: u64) -> f32 {
+    let sum: f32 = 0.0
+    let total: f32 = 0.0
+    let weight: f32 = 0.5
+    let cells = period
+    for octave in 0..octaves {
+        sum += weight * noise(u, v, cells, cells, seed + octave)
+        total += weight
+        weight *= 0.5
+        cells *= 2
+    }
+    sum / total
+}
+
+const BRICK_COLUMNS: i64 = 8
+const BRICK_COURSES: i64 = 20
+
+priv fn brick(u: f32, v: f32) -> Texel {
+    let y = v * BRICK_COURSES.to_f32()
+    let course = y.floor().to_i64()
+    let shift: f32 = if course % 2 == 0 { 0.0 } else { 0.5 }
+    let x = u * BRICK_COLUMNS.to_f32() + shift
+    let column = wrap(x.floor().to_i64(), BRICK_COLUMNS)
+    let id = lattice(column, wrap(course, BRICK_COURSES), 11)
+    // Distance to the nearest joint, in brick heights, roughened so the edges look worn.
+    let fx = x - x.floor()
+    let fy = y - y.floor()
+    let chip = (fractal(u, v, 32, 3, 21) - 0.5) * 0.12
+    let edge = std.f32.min(std.f32.min(fx, 1.0 - fx) * 2.5, std.f32.min(fy, 1.0 - fy)) + chip
+    let face = std.f32.smoothstep(0.07, 0.17, edge)
+    let grain = fractal(u, v, 64, 3, 31)
+    let soot = fractal(u, v, 4, 4, 41)
+    let tone = (0.34 + 0.34 * id) * (0.78 + 0.44 * grain) * (0.7 + 0.5 * soot)
+    let joint = 0.2 + 0.12 * grain
+    Texel {
+        r: std.f32.lerp(joint, tone, face)
+        g: std.f32.lerp(joint * 0.96, tone * (0.92 + 0.12 * id), face)
+        b: std.f32.lerp(joint * 0.9, tone * 0.95, face)
+        mask: face
+        height: face * (0.72 + 0.16 * id) + 0.12 * grain
+        roughness: std.f32.lerp(0.97, 0.74 + 0.18 * grain, face)
+        metallic: 0.0
+    }
+}
+
+priv fn rust(u: f32, v: f32) -> Texel {
+    let patches = fractal(u, v, 4, 5, 51)
+    // Stretched noise makes the runs that water leaves below a patch.
+    let streaks = noise(u, v, 24, 3, 61) * 0.6 + noise(u, v, 48, 5, 62) * 0.4
+    let cover = std.f32.smoothstep(0.47, 0.57, patches * 0.72 + streaks * 0.28)
+    let grain = fractal(u, v, 48, 3, 71)
+    let deep = fractal(u, v, 12, 3, 81)
+    Texel {
+        r: std.f32.lerp(0.52, 0.22 + 0.34 * deep, cover) * (0.75 + 0.5 * grain)
+        g: std.f32.lerp(0.53, 0.07 + 0.13 * deep, cover) * (0.75 + 0.5 * grain)
+        b: std.f32.lerp(0.55, 0.025 + 0.035 * deep, cover) * (0.75 + 0.5 * grain)
+        mask: cover
+        height: 0.4 + cover * (0.25 + 0.35 * grain)
+        roughness: std.f32.lerp(0.3 + 0.2 * grain, 0.82 + 0.16 * grain, cover)
+        metallic: std.f32.lerp(0.95, 0.05, cover)
+    }
+}
+
+const SCRATCH_COUNT: u64 = 46
+
+/// Darkest-wins coverage of a set of straight scratches, measured on the repeating tile.
+priv fn scratch_cover(u: f32, v: f32) -> f32 {
+    let cover: f32 = 0.0
+    for i in 0..SCRATCH_COUNT {
+        let n = i.to_i64()
+        let cx = lattice(n, 0, 91)
+        let cy = lattice(n, 1, 91)
+        // Most wear runs along the direction of travel, so angles stay close to horizontal.
+        let (s, c) = ((lattice(n, 2, 91) - 0.5) * 1.1).sin_cos()
+        let half = 0.04 + 0.2 * lattice(n, 3, 91) * lattice(n, 4, 91)
+        let width = 0.0012 + 0.0022 * lattice(n, 5, 91)
+        // Nearest copy of the scratch on the torus.
+        let dx = u - cx - (u - cx).round()
+        let dy = v - cy - (v - cy).round()
+        let along = (dx * c + dy * s).abs() / half
+        let across = (dy * c - dx * s).abs() / width
+        if along < 1.0 && across < 2.0 {
+            cover = std.f32.max(cover, (1.0 - along * along) * (1.0 - std.f32.smoothstep(0.6, 2.0, across)))
+        }
+    }
+    cover
+}
+
+priv fn scratch(u: f32, v: f32) -> Texel {
+    let wear = std.f32.smoothstep(0.56, 0.74, fractal(u, v, 5, 5, 101))
+    let grain = fractal(u, v, 64, 2, 111)
+    let lines = scratch_cover(u, v)
+    let mask = std.f32.max(lines, wear * (0.25 + 0.6 * grain))
+    Texel {
+        r: 0.4 + 0.2 * grain
+        g: 0.4 + 0.19 * grain
+        b: 0.41 + 0.18 * grain
+        mask
+        height: 0.7 - lines * 0.6 - wear * 0.1 * grain
+        roughness: std.f32.lerp(0.28 + 0.12 * grain, 0.62 + 0.2 * grain, mask)
+        metallic: lines * 0.7
+    }
+}
+
+priv fn to_byte(x: f32) -> u8 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+/// Bakes `layers` at `size` by `size` pixels.
+pub fn build_textures(layers: [TextureLayer], size: u64) -> TextureMaps {
+    let pixels = size * size
+    let albedo = Vec.with_capacity<u8>(pixels * 4 * layers.len())
+    let surface = Vec.with_capacity<u8>(pixels * 4 * layers.len())
+    let texels = Vec.with_capacity<Texel>(pixels)
+    for layer in layers {
+        texels.clear()
+        for y in 0..size {
+            for x in 0..size { texels.push(layer.sample((x.to_f32() + 0.5) / size.to_f32(), (y.to_f32() + 0.5) / size.to_f32())) }
+        }
+        // Slope per unit of texture, so the relief looks the same at every resolution.
+        let slope = layer.relief() * size.to_f32() / 1024.0
+        for y in 0..size {
+            for x in 0..size {
+                let t = texels[y * size + x]
+                let west = texels[y * size + (x + size - 1) % size].height
+                let east = texels[y * size + (x + 1) % size].height
+                let south = texels[((y + size - 1) % size) * size + x].height
+                let north = texels[((y + 1) % size) * size + x].height
+                let n = math.Vec3.new((west - east) * slope, (south - north) * slope, 1.0).normalize_or_zero()
+                for c in [t.r, t.g, t.b, t.mask] { albedo.push(to_byte(c)) }
+                for c in [n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, t.roughness, t.metallic] { surface.push(to_byte(c)) }
+            }
+        }
+    }
+    TextureMaps { albedo, surface }
+}

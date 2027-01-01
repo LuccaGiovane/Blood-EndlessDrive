@@ -31,9 +31,11 @@ pub enum MeshKind {
 
 pub const MeshKind.COUNT: u64 = 22
 
+/// Drawing order: small things near the road first and large backdrops last, so the depth test
+/// rejects hidden pixels before they are shaded.
 pub const MeshKind.ALL: [MeshKind; 22] = [
-    .Ground, .Sidewalk, .CrossStreet, .Block, .Tower, .LampPost, .SpeedSign, .StreetSign, .TrafficLight,
-    .Hydrant, .Bollard, .Bin, .Tree, .Bench, .AirUnit, .Awning, .WaterTank, .PlayerCar, .Sedan, .Taxi, .Van, .Truck,
+    .PlayerCar, .Truck, .Van, .Taxi, .Sedan, .Tree, .Bollard, .Bench, .Bin, .Hydrant, .LampPost, .SpeedSign, .StreetSign,
+    .TrafficLight, .Awning, .AirUnit, .Sidewalk, .Block, .Tower, .WaterTank, .CrossStreet, .Ground,
 ]
 
 /// Position of a kind in `ALL`, which is also its batch and vertex-array slot.

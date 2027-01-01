@@ -26,6 +26,11 @@ struct SkyProgram {
     eye: i32
 }
 
+/// Materials baked at start-up. 512 px over about two metres is finer than the camera ever sees.
+const TEXTURE_SIZE: u64 = 512
+const ALBEDO_UNIT: u32 = 0
+const SURFACE_UNIT: u32 = 1
+
 pub struct Renderer {
     priv meshes: Vec<GpuMesh>
     priv scene: SceneProgram
@@ -51,11 +56,31 @@ priv fn upload_mesh(data: Vec<f32>) -> GpuMesh needs { Gl } {
     GpuMesh { array, instances, vertex_count: (data.len() / drive.VERTEX_FLOATS).to_i32() }
 }
 
+priv fn upload_layers(unit: u32, pixels: [u8], layers: u64) needs { Gl } {
+    Gl.bind_texture(unit, TEXTURE_2D_ARRAY, Gl.create_texture())
+    Gl.texture_layers(TEXTURE_2D_ARRAY, TEXTURE_SIZE.to_i32(), layers.to_i32(), pixels)
+    Gl.texture_parameter(TEXTURE_2D_ARRAY, TEXTURE_MIN_FILTER, LINEAR_MIPMAP_LINEAR)
+    Gl.sharpen(TEXTURE_2D_ARRAY, 8.0)
+    Gl.generate_mipmap(TEXTURE_2D_ARRAY)
+}
+
+/// The units stay bound for the whole session; no other pass uses them.
+priv fn upload_materials() needs { Gl } {
+    let layers: [drive.TextureLayer; 3] = [.Brick, .Rust, .Scratch]
+    let maps = drive.build_textures(layers, TEXTURE_SIZE)
+    upload_layers(ALBEDO_UNIT, maps.albedo, layers.len())
+    upload_layers(SURFACE_UNIT, maps.surface, layers.len())
+}
+
 pub fn Renderer.new() -> Renderer needs { Gl } {
     let meshes: Vec<GpuMesh> = []
     for kind in drive.MeshKind.ALL { meshes.push(upload_mesh(drive.build_mesh(kind))) }
-    let scene = Gl.program(SCENE_VERTEX, SCENE_FRAGMENT)
-    let sky = Gl.program(SCREEN_VERTEX, SKY_FRAGMENT)
+    upload_materials()
+    let scene = Gl.program(SCENE_VERTEX, scene_fragment())
+    Gl.use_program(scene)
+    Gl.set1i(Gl.uniform(scene, "u_albedo"), ALBEDO_UNIT.to_i32())
+    Gl.set1i(Gl.uniform(scene, "u_surface"), SURFACE_UNIT.to_i32())
+    let sky = Gl.program(SCREEN_VERTEX, sky_fragment())
     Renderer {
         meshes
         scene: SceneProgram {
@@ -96,21 +121,22 @@ pub struct Frame {
 pub fn Renderer.draw(r: Renderer, scene: drive.Scene, f: Frame) needs { Gl } {
     Gl.viewport(f.width, f.height)
     Gl.clear(COLOR_BIT | DEPTH_BIT)
-    r.draw_sky(f)
     r.draw_scene(scene, f)
+    r.draw_sky(f)
 }
 
+/// Drawn last at maximum depth, so only pixels the city leaves open are shaded.
 priv fn Renderer.draw_sky(r: Renderer, f: Frame) needs { Gl } {
-    Gl.disable(DEPTH_TEST)
     Gl.use_program(r.sky.id)
     Gl.set_matrix(r.sky.inverse_view_projection, columns(f.view_projection.try_inverse() ?? math.Mat4.IDENTITY))
     Gl.set3f(r.sky.eye, f.eye.x, f.eye.y, f.eye.z)
     Gl.bind_vertex_array(r.screen)
     Gl.draw_arrays(TRIANGLES, 0, 3)
-    Gl.enable(DEPTH_TEST)
 }
 
 priv fn Renderer.draw_scene(r: Renderer, scene: drive.Scene, f: Frame) needs { Gl } {
+    Gl.enable(DEPTH_TEST)
+    Gl.depth_func(LESS_OR_EQUAL)
     Gl.enable(CULL_FACE)
     Gl.use_program(r.scene.id)
     Gl.set_matrix(r.scene.view_projection, columns(f.view_projection))

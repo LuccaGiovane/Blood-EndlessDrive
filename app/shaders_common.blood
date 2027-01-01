@@ -1,0 +1,45 @@
+/// GLSL chunks shared between passes. A shader is assembled by joining chunks after the header.
+namespace app
+
+pub const GLSL_HEADER: str = """
+    #version 300 es
+    precision highp float;
+    precision highp sampler2DArray;
+
+    """
+
+/// The sky as a function of direction. The sky pass, the fog and ambient reflections all use it, so
+/// they always agree.
+pub const GLSL_SKY: str = """
+    const vec3 HORIZON = vec3(0.235, 0.165, 0.185);
+    const vec3 ZENITH = vec3(0.035, 0.05, 0.13);
+    const vec3 GROUND_BOUNCE = vec3(0.07, 0.055, 0.05);
+
+    vec3 sky_color(vec3 dir) {
+        vec3 up = mix(HORIZON, ZENITH, smoothstep(0.0, 0.5, dir.y));
+        return mix(up, GROUND_BOUNCE, smoothstep(0.0, -0.25, dir.y));
+    }
+
+    """
+
+/// Street lamps repeat with the city cells, so a shader finds the nearest ones from the position
+/// alone. Nothing has to be uploaded and there is no limit on how many exist.
+pub const GLSL_LAMPS: str = """
+    const float LAMP_X = 6.25;
+    const float LAMP_Y = 8.05;
+    const vec3 LAMP_COLOR = vec3(1.0, 0.68, 0.36);
+
+    // Lamp `i` of the pair nearest to `p`: i in 0..5 covers three cells on both sides of the road.
+    // Returns false for junction cells, which have no lamps over the main road.
+    bool lamp_position(vec3 p, int i, out vec3 lamp) {
+        float cell = floor((u_travel - p.z) / 24.0) + float(i / 2) - 1.0;
+        lamp = vec3(i % 2 == 0 ? -LAMP_X : LAMP_X, LAMP_Y, u_travel - (cell + 0.5) * 24.0);
+        return mod(cell, 8.0) > 0.5;
+    }
+
+    // Light arriving from a lamp at squared distance and angle; `down` is the cosine from vertical.
+    float lamp_falloff(float distance2, float down) {
+        return smoothstep(0.25, 0.9, down) / (distance2 + 1.0);
+    }
+
+    """

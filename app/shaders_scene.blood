@@ -20,6 +20,7 @@ pub const SCENE_VERTEX: str = """
     out vec3 v_color;
     flat out float v_material;
     flat out float v_seed;
+    flat out float v_yaw;
 
     vec3 turn(vec3 v, float yaw, float roll) {
         float cr = cos(roll), sr = sin(roll);
@@ -38,13 +39,12 @@ pub const SCENE_VERTEX: str = """
         v_color = a_color * mix(vec3(1.0), a_tint.rgb, a_surface.y);
         v_material = a_surface.x;
         v_seed = a_tint.w;
+        v_yaw = yaw;
         gl_Position = u_view_projection * vec4(v_world, 1.0);
     }
     """
 
-pub const SCENE_FRAGMENT: str = """
-    #version 300 es
-    precision highp float;
+const SCENE_INPUTS: str = """
     in vec3 v_world;
     in vec3 v_normal;
     in vec3 v_local;
@@ -52,18 +52,19 @@ pub const SCENE_FRAGMENT: str = """
     in vec3 v_color;
     flat in float v_material;
     flat in float v_seed;
+    flat in float v_yaw;
     uniform vec3 u_eye;
     uniform float u_travel;
     uniform vec4 u_cars[16];
     uniform int u_car_count;
+    uniform sampler2DArray u_albedo;
+    uniform sampler2DArray u_surface;
     out vec4 o_color;
 
-    const vec3 KEY_DIR = normalize(vec3(-0.45, 0.8, 0.5));
-    const vec3 KEY_COLOR = vec3(0.95, 0.72, 0.58);
-    const vec3 SKY_AMBIENT = vec3(0.34, 0.38, 0.55);
-    const vec3 GROUND_AMBIENT = vec3(0.16, 0.13, 0.13);
-    const vec3 FOG_COLOR = vec3(0.50, 0.36, 0.38);
+    """
 
+/// Patterns drawn from position: lane paint, paving, windows and contact shadows.
+const SCENE_PATTERNS: str = """
     float hash(vec2 p) {
         uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
         return float((q.x ^ q.y) * 1597334673u) / 4294967295.0;
@@ -112,39 +113,153 @@ pub const SCENE_FRAGMENT: str = """
         return cell.y < 0.5 ? shop : upper;
     }
 
+    """
+
+/// Metallic-roughness shading with GGX highlights.
+const SCENE_LIGHTING: str = """
+    struct Surface {
+        vec3 albedo;
+        vec3 normal;
+        float roughness;
+        float metallic;
+        float occlusion;
+    };
+
+    const vec3 KEY_DIR = normalize(vec3(-0.45, 0.8, 0.5));
+    const vec3 KEY_COLOR = vec3(0.62, 0.46, 0.44);
+    const float LAMP_POWER = 105.0;
+    const float PI = 3.14159265;
+
+    vec3 brdf(Surface s, vec3 view, vec3 light) {
+        vec3 h = normalize(view + light);
+        float nl = max(dot(s.normal, light), 0.0), nv = max(dot(s.normal, view), 1e-3);
+        float nh = max(dot(s.normal, h), 0.0), vh = max(dot(view, h), 0.0);
+        float a = s.roughness * s.roughness, a2 = a * a;
+        float d = nh * nh * (a2 - 1.0) + 1.0;
+        float k = (s.roughness + 1.0) * (s.roughness + 1.0) / 8.0;
+        float visibility = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+        vec3 f0 = mix(vec3(0.04), s.albedo, s.metallic);
+        vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+        vec3 diffuse = (1.0 - fresnel) * (1.0 - s.metallic) * s.albedo;
+        return (diffuse + fresnel * (a2 * PI / (PI * d * d)) * visibility) * nl;
+    }
+
+    // Split-sum approximation of the environment response (Karis, mobile fit).
+    vec3 environment_response(Surface s, float nv) {
+        vec3 f0 = mix(vec3(0.04), s.albedo, s.metallic);
+        vec4 r = s.roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+        float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+        vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+        return f0 * ab.x + ab.y;
+    }
+
+    vec3 shade(Surface s, vec3 view) {
+        float nv = max(dot(s.normal, view), 0.0);
+        vec3 color = KEY_COLOR * brdf(s, view, KEY_DIR);
+        for (int i = 0; i < 6; i++) {
+            vec3 lamp;
+            if (!lamp_position(v_world, i, lamp)) continue;
+            vec3 to = lamp - v_world;
+            float d2 = dot(to, to);
+            vec3 light = to / sqrt(d2);
+            float reach = lamp_falloff(d2, light.y);
+            if (reach < 1e-4 || dot(s.normal, light) <= 0.0) continue;
+            color += LAMP_COLOR * (LAMP_POWER * reach) * brdf(s, view, light);
+        }
+        // Rough surfaces see a wide patch of sky, which the blend towards the normal stands in for.
+        vec3 mirror = reflect(-view, s.normal);
+        vec3 reflected = sky_color(normalize(mix(mirror, s.normal, s.roughness * s.roughness)));
+        vec3 irradiance = mix(GROUND_BOUNCE, mix(HORIZON, ZENITH, 0.35), s.normal.y * 0.5 + 0.5);
+        vec3 ambient = irradiance * s.albedo * (1.0 - s.metallic) + reflected * environment_response(s, nv);
+        return color * mix(1.0, s.occlusion, 0.7) + ambient * s.occlusion;
+    }
+
+    """
+
+const SCENE_MAIN: str = """
+    vec3 around_y(vec3 v, float yaw) {
+        float c = cos(yaw), s = sin(yaw);
+        return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+    }
+
+    // Texture coordinates in metres on the dominant plane of the object-space normal, with the
+    // matching tangents so normal maps turn with the object.
+    vec2 project(out vec3 tangent, out vec3 bitangent) {
+        vec3 n = abs(v_local_normal);
+        vec2 uv;
+        vec3 t, b;
+        if (n.x > n.y && n.x > n.z) { uv = v_local.zy; t = vec3(0, 0, 1); b = vec3(0, 1, 0); }
+        else if (n.z > n.y) { uv = v_local.xy; t = vec3(1, 0, 0); b = vec3(0, 1, 0); }
+        else { uv = v_local.xz; t = vec3(1, 0, 0); b = vec3(0, 0, 1); }
+        tangent = around_y(t, v_yaw);
+        bitangent = around_y(b, v_yaw);
+        return uv;
+    }
+
+    vec3 bump(vec3 n, vec3 t, vec3 b, vec2 slope, float strength) {
+        return normalize(n + (t * slope.x + b * slope.y) * strength);
+    }
+
     void main() {
-        vec3 n = normalize(v_normal);
-        vec3 albedo = v_color;
         int material = int(v_material + 0.5);
+        vec3 tangent, bitangent;
+        vec2 uv = project(tangent, bitangent);
+        Surface s = Surface(v_color, normalize(v_normal), 0.85, 0.0, 1.0);
+
+        // Sampled outside the branches: texture derivatives must not depend on which one runs.
+        float layer = material == 2 ? 0.0 : material == 5 ? 1.0 : 2.0;
+        vec2 scaled = material == 2 ? uv / 3.0 : uv / (material == 5 ? 1.7 : 1.9) + v_seed * 7.0;
+        vec4 tex = texture(u_albedo, vec3(scaled, layer));
+        vec4 detail = texture(u_surface, vec3(scaled, layer));
+        vec2 slope = detail.xy * 2.0 - 1.0;
 
         if (material == 1) {
-            albedo = mix(albedo, vec3(0.62, 0.6, 0.52), road_paint(v_world));
+            float paint = road_paint(v_world);
+            s.albedo = mix(s.albedo, vec3(0.5, 0.49, 0.43), paint);
+            s.roughness = mix(0.9, 0.6, paint);
+            s.occlusion = contact_shadow(v_world);
         } else if (material == 2) {
-            vec2 wall = vec2(abs(v_local_normal.x) > 0.5 ? v_local.z : v_local.x, v_local.y);
             vec2 cell;
-            float glass = window_mask(wall, cell) * step(abs(v_local_normal.y), 0.5);
+            float glass = window_mask(uv, cell) * step(abs(v_local_normal.y), 0.5);
             float lit = step(0.62, hash(cell + floor(v_seed * 977.0) + v_local_normal.xz * 31.0));
-            albedo = mix(albedo, mix(vec3(0.05, 0.06, 0.09), vec3(0.95, 0.72, 0.38), lit), glass);
+            s.albedo = tex.rgb * mix(vec3(1.0), v_color * 2.6, tex.a);
+            s.normal = bump(s.normal, tangent, bitangent, slope, 1.0 - glass);
+            s.roughness = mix(detail.z, 0.08, glass);
+            s.albedo = mix(s.albedo, mix(vec3(0.02, 0.025, 0.035), vec3(0.95, 0.62, 0.28), lit), glass);
+            // Street grime: walls darken towards the pavement.
+            s.albedo *= mix(0.55, 1.0, smoothstep(0.0, 5.0, v_local.y) + glass);
         } else if (material == 3) {
             vec2 slab = vec2(v_world.x, u_travel - v_world.z) / 1.5;
             vec2 f = fract(slab), w = fwidth(slab) + 1e-4;
             float joint = 1.0 - band(f.x, 0.02, 0.98, w.x) * band(f.y, 0.02, 0.98, w.y);
-            albedo *= mix(0.9 + 0.2 * hash(mod(slab, 128.0)), 0.6, joint);
+            s.albedo *= mix(0.75 + 0.4 * hash(mod(slab, 128.0)), 0.5, joint);
+        } else if (material == 4) {
+            s.roughness = 0.06;
+        } else if (material == 5) {
+            // Painted or galvanised metal that rusts through where the mask says so.
+            s.albedo = mix(v_color * (0.7 + 0.6 * tex.g), tex.rgb, tex.a);
+            s.roughness = detail.z;
+            s.metallic = mix(0.55, detail.w, tex.a);
+            s.normal = bump(s.normal, tangent, bitangent, slope, 0.9);
+        } else if (material == 6) {
+            // Clear-coated paint; each car carries its own amount of wear.
+            float wear = tex.a * mix(0.25, 1.0, v_seed);
+            s.albedo = mix(v_color, tex.rgb, wear);
+            s.roughness = mix(0.22, detail.z, wear);
+            s.metallic = mix(0.15, detail.w, wear);
+            s.normal = bump(s.normal, tangent, bitangent, slope, 0.5 * wear);
         }
 
-        vec3 ambient = mix(GROUND_AMBIENT, SKY_AMBIENT, n.y * 0.5 + 0.5);
-        float shade = material == 1 ? contact_shadow(v_world) : 1.0;
-        vec3 color = albedo * shade * (ambient + KEY_COLOR * max(dot(n, KEY_DIR), 0.0));
-        vec3 view = normalize(u_eye - v_world);
-        if (material == 4 || material == 6) {
-            float sheen = pow(1.0 - max(dot(n, view), 0.0), 4.0);
-            color += sheen * vec3(0.30, 0.26, 0.32) + pow(max(dot(reflect(-KEY_DIR, n), view), 0.0), 40.0) * KEY_COLOR * 0.5;
-        }
-
+        vec3 color = shade(s, normalize(u_eye - v_world));
         float fog = 1.0 - exp(-pow(distance(u_eye, v_world) * 0.0032, 1.7));
-        o_color = vec4(pow(mix(color, FOG_COLOR, fog), vec3(1.0 / 2.2)), 1.0);
+        color = mix(color, HORIZON, fog);
+        o_color = vec4(pow(color / (1.0 + color * 0.35) * 1.5, vec3(1.0 / 2.2)), 1.0);
     }
     """
+
+pub fn scene_fragment() -> str {
+    "${GLSL_HEADER}${SCENE_INPUTS}${GLSL_SKY}${GLSL_LAMPS}${SCENE_PATTERNS}${SCENE_LIGHTING}${SCENE_MAIN}"
+}
 
 /// A triangle that covers the screen; it needs no vertex buffer.
 pub const SCREEN_VERTEX: str = """
@@ -157,17 +272,16 @@ pub const SCREEN_VERTEX: str = """
     }
     """
 
-pub const SKY_FRAGMENT: str = """
-    #version 300 es
-    precision highp float;
+const SKY_MAIN: str = """
     in vec2 v_uv;
     uniform mat4 u_inverse_view_projection;
     uniform vec3 u_eye;
     out vec4 o_color;
     void main() {
         vec4 far = u_inverse_view_projection * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
-        float up = normalize(far.xyz / far.w - u_eye).y;
-        vec3 color = mix(vec3(0.50, 0.36, 0.38), vec3(0.09, 0.12, 0.27), smoothstep(0.0, 0.5, up));
-        o_color = vec4(pow(color, vec3(1.0 / 2.2)), 1.0);
+        vec3 color = sky_color(normalize(far.xyz / far.w - u_eye));
+        o_color = vec4(pow(color / (1.0 + color * 0.35) * 1.5, vec3(1.0 / 2.2)), 1.0);
     }
     """
+
+pub fn sky_fragment() -> str { "${GLSL_HEADER}${GLSL_SKY}${SKY_MAIN}" }

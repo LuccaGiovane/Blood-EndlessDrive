@@ -1,0 +1,72 @@
+/// Material textures: seamless tiling and physically sensible channels.
+namespace drive.texture_tests
+
+const LAYERS: [drive.TextureLayer; 3] = [.Brick, .Rust, .Scratch]
+
+test "every material repeats without a seam" {
+    for layer in LAYERS {
+        for i in 0..40u64 {
+            let t = i.to_f32() / 40.0
+            let left = layer.sample(0.0, t)
+            let right = layer.sample(1.0, t)
+            let bottom = layer.sample(t, 0.0)
+            let top = layer.sample(t, 1.0)
+            assert (left.height - right.height).abs() < 0.001
+            assert (left.roughness - right.roughness).abs() < 0.001
+            assert (bottom.height - top.height).abs() < 0.001
+            assert (bottom.r - top.r).abs() < 0.001
+        }
+    }
+}
+
+test "mortar sits below the bricks and does not take the wall tint" {
+    // v = 0 is a bed joint and the middle of the first course is a brick face.
+    let mortar = drive.TextureLayer.Brick.sample(0.03, 0.0)
+    let brick = drive.TextureLayer.Brick.sample(0.0625, 0.025)
+    assert mortar.height + 0.2 < brick.height
+    assert mortar.mask < 0.1
+    assert brick.mask > 0.9
+    assert brick.metallic == 0.0
+}
+
+test "rust is rough and dielectric where bare metal is smooth and metallic" {
+    let rusty: u64 = 0
+    let bare: u64 = 0
+    for i in 0..900u64 {
+        let t = drive.TextureLayer.Rust.sample((i % 30).to_f32() / 30.0, (i / 30).to_f32() / 30.0)
+        if t.mask > 0.8 {
+            rusty += 1
+            assert t.roughness > 0.7 && t.metallic < 0.3
+        }
+        if t.mask < 0.05 {
+            bare += 1
+            assert t.roughness < 0.6 && t.metallic > 0.7
+        }
+    }
+    // Both states must be common, or the surface reads as one flat material.
+    assert rusty > 90
+    assert bare > 90
+}
+
+test "scratches are sparse grooves" {
+    let marked: u64 = 0
+    for i in 0..3600u64 {
+        let t = drive.TextureLayer.Scratch.sample((i % 60).to_f32() / 60.0, (i / 60).to_f32() / 60.0)
+        if t.mask > 0.4 { marked += 1 }
+    }
+    assert marked > 30
+    assert marked < 1200
+}
+
+test "packed texels hold one unit normal per pixel" {
+    let maps = drive.build_textures(LAYERS, 16)
+    assert maps.albedo.len() == 16 * 16 * 4 * 3
+    assert maps.surface.len() == maps.albedo.len()
+    let at: u64 = 0
+    while at < maps.surface.len() {
+        let x = maps.surface[at].to_f32() / 127.5 - 1.0
+        let y = maps.surface[at + 1].to_f32() / 127.5 - 1.0
+        assert x * x + y * y < 1.0
+        at += 4
+    }
+}

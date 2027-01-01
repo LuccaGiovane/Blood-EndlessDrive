@@ -5,6 +5,7 @@ const decoder = new TextDecoder()
 /** Imports for the module. Integer handles index `objects`; 0 is WebGL's null. */
 function createImports(gl, memory, hud) {
   const objects = [null]
+  const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic')
   const keep = (object) => objects.push(object) - 1
   const text = (ptr, len) => decoder.decode(new Uint8Array(memory(), ptr >>> 0, len >>> 0))
   const floats = (ptr, len) => new Float32Array(memory(), ptr >>> 0, len >>> 0)
@@ -50,9 +51,22 @@ function createImports(gl, memory, hud) {
       gl.vertexAttribDivisor(location, divisor)
     },
 
+    gl_create_texture: () => keep(gl.createTexture()),
+    gl_bind_texture(unit, target, texture) {
+      gl.activeTexture(gl.TEXTURE0 + unit)
+      gl.bindTexture(target, objects[texture])
+    },
+    gl_texture_layers: (target, size, layers, ptr, len) => gl.texImage3D(target, 0, gl.RGBA8, size, size, layers, 0,
+      gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory(), ptr >>> 0, len >>> 0)),
+    gl_generate_mipmap: (target) => gl.generateMipmap(target),
+    gl_texture_parameter: (target, name, value) => gl.texParameteri(target, name, value),
+    gl_sharpen: (target, samples) => anisotropy && gl.texParameterf(target, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,
+      Math.min(samples, gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT))),
+
     gl_viewport: (w, h) => gl.viewport(0, 0, w, h),
     gl_clear: (mask) => gl.clear(mask),
     gl_enable: (c) => gl.enable(c),
+    gl_depth_func: (comparison) => gl.depthFunc(comparison),
     gl_disable: (c) => gl.disable(c),
     gl_draw_arrays: (mode, first, count) => gl.drawArrays(mode, first, count),
     gl_draw_instanced: (mode, first, count, instances) => gl.drawArraysInstanced(mode, first, count, instances),
