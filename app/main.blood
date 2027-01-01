@@ -24,7 +24,7 @@ pub fn open(seed: u32) -> u64 needs { Gl } {
     })
 }
 
-/// `action`: 0 left, 1 right, 2 pause, 3 restart. Unknown values are ignored.
+/// `action`: 0 left, 1 right, 2 pause, 3 restart, 4 boost on, 5 boost off, 6 headlights. Unknown values are ignored.
 @export("game_input")
 pub fn game_input(handle: u64, action: u32) {
     let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
@@ -34,6 +34,9 @@ pub fn game_input(handle: u64, action: u32) {
         1 => g.world.input(.Right),
         2 => g.world.input(.TogglePause),
         3 => g.world.input(.Restart),
+        4 => g.world.input(.BoostOn),
+        5 => g.world.input(.BoostOff),
+        6 => g.world.input(.ToggleHeadlights),
         _ => {},
     }
 }
@@ -58,7 +61,7 @@ pub fn game_frame(handle: u64, dt: f32, width: u32, height: u32) needs { Gl, Hud
         view_projection: g.camera.projection(canvas_width.to_f32() / canvas_height.to_f32()).mul(g.camera.view())
         eye: g.camera.eye()
         travel: std.f64.rem_euclid(p.distance, drive.CELL * drive.BLOCK_CELLS.to_f64()).to_f32()
-        headlight: math.Vec3.new(p.x - p.yaw.sin() * 2.2, -p.yaw.cos() * 2.2, p.yaw)
+        headlight: math.Vec4.new(p.x - p.yaw.sin() * 2.2, -p.yaw.cos() * 2.2, p.yaw, if g.world.headlights { 1.0 } else { 0.0 })
         wind: g.wind
     }
     g.renderer.draw(g.scene, frame, canvas_width.to_i32(), canvas_height.to_i32())

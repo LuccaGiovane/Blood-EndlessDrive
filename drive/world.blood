@@ -4,6 +4,8 @@ namespace drive
 /// Small fixed steps keep collision exact and behaviour independent of the display rate.
 const FIXED_DT: f32 = 0.008333334
 const MAX_FRAME: f32 = 0.1
+/// How much faster than cruising the car goes while boost is held.
+const BOOST: f32 = 1.35
 
 @derive(Copy, Eq, Show)
 pub enum Phase {
@@ -18,6 +20,9 @@ pub enum Action {
     Right
     TogglePause
     Restart
+    BoostOn
+    BoostOff
+    ToggleHeadlights
 }
 
 pub struct World {
@@ -26,6 +31,9 @@ pub struct World {
     pub traffic: Traffic
     /// Seconds since the crash; zero until it happens.
     pub crash_time: f32
+    /// Whether the boost key is down. Tracked in every phase, or a release during a pause would be lost.
+    pub boosting: bool
+    pub headlights: bool
     priv seed: u64
     priv pending: f32
 }
@@ -35,6 +43,12 @@ pub fn difficulty(distance: f64) -> f32 { 1.0 - (-distance / 2600.0).exp().to_f3
 
 pub fn cruise_speed(level: f32) -> f32 { std.f32.lerp(22.0, 46.0, level) }
 
+/// From easing off, or still gathering speed, to full boost.
+priv fn speed_range(speed: f32, level: f32) -> SpeedRange {
+    let cruise = cruise_speed(level)
+    SpeedRange { slow: std.f32.min(speed, cruise), fast: cruise * BOOST }
+}
+
 /// Average seconds between traffic spawns.
 pub fn spawn_interval(level: f32) -> f32 { std.f32.lerp(1.25, 0.5, level) }
 
@@ -43,8 +57,10 @@ pub fn World.new(seed: u64) -> World {
     World {
         phase: .Playing
         player
-        traffic: Traffic.new(seed, player.speed)
+        traffic: Traffic.new(seed, speed_range(player.speed, 0.0))
         crash_time: 0.0
+        boosting: false
+        headlights: true
         seed
         pending: 0.0
     }
@@ -63,7 +79,16 @@ pub fn World.input(mut w: World, action: Action) {
                 w.phase = .Playing
             }
         },
-        .Restart => if w.phase == Phase.GameOver { w = World.new(w.seed + 1) },
+        .Restart => if w.phase == Phase.GameOver {
+            let boosting = w.boosting
+            let headlights = w.headlights
+            w = World.new(w.seed + 1)
+            w.boosting = boosting
+            w.headlights = headlights
+        },
+        .BoostOn => { w.boosting = true },
+        .BoostOff => { w.boosting = false },
+        .ToggleHeadlights => if w.phase == Phase.Playing { w.headlights = !w.headlights },
     }
 }
 
@@ -81,8 +106,9 @@ pub fn World.step(mut w: World, dt: f32) {
 
 priv fn World.tick(mut w: World) {
     let level = difficulty(w.player.distance)
-    w.player.step(FIXED_DT, cruise_speed(level))
-    w.traffic.step(FIXED_DT, w.player.distance, w.player.speed, spawn_interval(level))
+    let pace: f32 = if w.boosting { BOOST } else { 1.0 }
+    w.player.step(FIXED_DT, cruise_speed(level) * pace)
+    w.traffic.step(FIXED_DT, w.player.distance, speed_range(w.player.speed, level), spawn_interval(level))
     if w.traffic.hits(w.player.x, w.player.distance) {
         w.phase = .GameOver
         w.pending = 0.0

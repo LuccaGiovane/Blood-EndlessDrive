@@ -39,6 +39,14 @@ pub struct Car {
     pub paint: u64
 }
 
+/// Speeds the player may choose between. Cars are placed so that the road stays passable at all of
+/// them, because boosting or easing off changes which cars are met together.
+@derive(Copy)
+pub struct SpeedRange {
+    pub slow: f32
+    pub fast: f32
+}
+
 pub struct Traffic {
     pub cars: Vec<Car>
     priv rng: std.rand.Rng
@@ -55,14 +63,14 @@ pub fn lane_speed(lane: u64) -> f32 {
     }
 }
 
-pub fn Traffic.new(seed: u64, player_speed: f32) -> Traffic {
+pub fn Traffic.new(seed: u64, speeds: SpeedRange) -> Traffic {
     let t = Traffic { cars: [], rng: std.rand.seeded(seed), cooldown: 0.0 }
     // Seed the road so the first obstacles are already in sight when the run starts.
-    for slot in 0..4u64 { t.try_spawn(110.0 + slot.to_f64() * 36.0, 0.0, player_speed) }
+    for slot in 0..4u64 { t.try_spawn(110.0 + slot.to_f64() * 36.0, 0.0, speeds) }
     t
 }
 
-pub fn Traffic.step(mut t: Traffic, dt: f32, player_s: f64, player_speed: f32, interval: f32) {
+pub fn Traffic.step(mut t: Traffic, dt: f32, player_s: f64, speeds: SpeedRange, interval: f32) {
     let behind = player_s - DESPAWN_BEHIND
     let any_left = false
     for c in mut t.cars {
@@ -72,19 +80,18 @@ pub fn Traffic.step(mut t: Traffic, dt: f32, player_s: f64, player_speed: f32, i
     if any_left { t.cars.retain { c => c.s >= behind } }
     t.cooldown -= dt
     if t.cooldown <= 0.0 {
-        t.try_spawn(player_s + SPAWN_AHEAD, player_s, player_speed)
+        t.try_spawn(player_s + SPAWN_AHEAD, player_s, speeds)
         t.cooldown = interval * t.rng.range_f32(0.75, 1.25)
     }
 }
 
 /// Adds a car at `s` in a random lane that has room and does not complete a wall.
 /// When no lane qualifies the slot is skipped, which is what keeps the road passable.
-priv fn Traffic.try_spawn(mut t: Traffic, s: f64, player_s: f64, player_speed: f32) {
+priv fn Traffic.try_spawn(mut t: Traffic, s: f64, player_s: f64, speeds: SpeedRange) {
     let first = t.rng.below(LANE_COUNT)
     for k in 0..LANE_COUNT {
         let lane = (first + k) % LANE_COUNT
-        let due = contact_time(s, lane_speed(lane), player_s, player_speed)
-        if !t.has_room(lane, s, player_speed) || t.wall_lanes(lane, due, player_s, player_speed) >= MAX_WALL_LANES { continue }
+        if !t.has_room(lane, s, speeds.fast) || t.wall_lanes(lane, s, player_s, speeds) >= MAX_WALL_LANES { continue }
         let kind = match t.rng.below(10) {
             0 | 1 | 2 | 3 | 4 => CarKind.Sedan,
             5 | 6 => CarKind.Taxi,
@@ -105,13 +112,19 @@ priv fn Traffic.has_room(t: Traffic, lane: u64, s: f64, player_speed: f32) -> bo
     true
 }
 
-/// How many lanes other than `lane` are blocked around the moment `due`.
-priv fn Traffic.wall_lanes(t: Traffic, lane: u64, due: f32, player_s: f64, player_speed: f32) -> u64 {
+/// How many lanes other than `lane` are blocked around the moment a car there at `s` is reached.
+priv fn Traffic.wall_lanes(t: Traffic, lane: u64, s: f64, player_s: f64, speeds: SpeedRange) -> u64 {
+    let due_slow = contact_time(s, lane_speed(lane), player_s, speeds.slow)
+    let due_fast = contact_time(s, lane_speed(lane), player_s, speeds.fast)
     let blocked: u64 = 0
     for other in 0..LANE_COUNT {
         if other == lane { continue }
         for c in t.cars {
-            if c.lane == other && (contact_time(c.s, c.speed, player_s, player_speed) - due).abs() < WALL_WINDOW {
+            if c.lane != other { continue }
+            let slow = contact_time(c.s, c.speed, player_s, speeds.slow) - due_slow
+            let fast = contact_time(c.s, c.speed, player_s, speeds.fast) - due_fast
+            // Speeds in between give gaps in between, so the two ends bound them all.
+            if std.f32.min(slow, fast) < WALL_WINDOW && std.f32.max(slow, fast) > -WALL_WINDOW {
                 blocked += 1
                 break
             }

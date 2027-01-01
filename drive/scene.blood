@@ -63,7 +63,7 @@ pub fn Scene.build(mut s: Scene, w: World) {
     let p = w.player
     s.add_footprint(.Sedan, p.x, 0.0)
     for c in w.traffic.cars { s.add_car(c, p.distance) }
-    s.add(.PlayerCar, Instance { x: p.x, z: 0.0, yaw: p.yaw, roll: p.roll, r: 0.75, g: 0.035, b: 0.03 })
+    s.add(if w.headlights { MeshKind.PlayerCar } else { MeshKind.PlayerCarUnlit }, Instance { x: p.x, z: 0.0, yaw: p.yaw, roll: p.roll, r: 0.75, g: 0.035, b: 0.03 })
 }
 
 priv fn Scene.add_footprint(mut s: Scene, kind: CarKind, x: f32, z: f32) {

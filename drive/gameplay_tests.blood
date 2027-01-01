@@ -129,3 +129,50 @@ test "the camera follows the car and keeps it in frame" {
     assert cam.eye().y > 2.0
     assert cam.eye().z > 3.0
 }
+
+/// Speed after `seconds` on an empty road.
+fn speed_after(mut w: drive.World, seconds: f32) -> f32 {
+    for _ in 0..(seconds / DT).to_u64() {
+        w.traffic.cars.clear()
+        w.step(DT)
+    }
+    w.player.speed
+}
+
+test "holding boost drives faster and releasing it returns to cruising" {
+    let w = drive.World.new(1)
+    let cruising = speed_after(mut w, 3.0)
+    w.input(.BoostOn)
+    let boosted = speed_after(mut w, 3.0)
+    assert boosted > cruising * 1.25
+    w.input(.BoostOff)
+    let released = speed_after(mut w, 3.0)
+    assert released < boosted * 0.85
+}
+
+test "boost follows the key while paused and across a restart" {
+    let w = drive.World.new(1)
+    w.input(.BoostOn)
+    w.input(.TogglePause)
+    w.input(.BoostOff)
+    assert !w.boosting
+    w.input(.BoostOn)
+    w.phase = .GameOver
+    w.input(.Restart)
+    assert w.boosting
+}
+
+test "headlights start on, toggle while driving and survive a restart" {
+    let w = drive.World.new(1)
+    assert w.headlights
+    w.input(.ToggleHeadlights)
+    assert !w.headlights
+    w.input(.TogglePause)
+    w.input(.ToggleHeadlights)
+    assert !w.headlights
+    w.phase = .GameOver
+    w.input(.Restart)
+    assert !w.headlights
+    w.input(.ToggleHeadlights)
+    assert w.headlights
+}
