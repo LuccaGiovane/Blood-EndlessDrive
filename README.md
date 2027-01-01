@@ -32,6 +32,12 @@ node tools/verify.mjs build/shots/run   # plays the real page in headless Chrome
 
 Tests use BLOOD's VM engine by default. Where a native linker and SDK exist, `ENGINE=native` is faster.
 
+## Deploy
+
+The game is static. A push to `main` that changes `web/` publishes that folder to GitHub Pages
+through `.github/workflows/pages.yml`. The workflow does not compile BLOOD: after changing the game
+code, run `bash tools/check.sh`, which also rebuilds `web/game.wasm`, and commit the result.
+
 ## Layout
 
 | Path | Contents |
