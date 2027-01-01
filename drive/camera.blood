@@ -48,3 +48,8 @@ pub fn Camera.view(c: Camera) -> math.Mat4 {
 pub fn Camera.projection(c: Camera, aspect: f32) -> math.Mat4 {
     math.Mat4.perspective_rh_no(c.fov, aspect, NEAR, FAR)
 }
+
+/// Applies `view_projection` to the world turned upside down in the road surface (y = 0).
+pub fn mirror_in_road(view_projection: math.Mat4) -> math.Mat4 {
+    view_projection.mul(math.Mat4.from_scale(math.Vec3.new(1.0, -1.0, 1.0)))
+}

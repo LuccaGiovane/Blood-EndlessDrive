@@ -1,7 +1,7 @@
 /// Material textures: seamless tiling and physically sensible channels.
 namespace drive.texture_tests
 
-const LAYERS: [drive.TextureLayer; 3] = [.Brick, .Rust, .Scratch]
+const LAYERS: [drive.TextureLayer; 4] = [.Brick, .Rust, .Scratch, .Asphalt]
 
 test "every material repeats without a seam" {
     for layer in LAYERS {
@@ -60,7 +60,7 @@ test "scratches are sparse grooves" {
 
 test "packed texels hold one unit normal per pixel" {
     let maps = drive.build_textures(LAYERS, 16)
-    assert maps.albedo.len() == 16 * 16 * 4 * 3
+    assert maps.albedo.len() == 16 * 16 * 4 * 4
     assert maps.surface.len() == maps.albedo.len()
     let at: u64 = 0
     while at < maps.surface.len() {
@@ -69,4 +69,22 @@ test "packed texels hold one unit normal per pixel" {
         assert x * x + y * y < 1.0
         at += 4
     }
+}
+
+test "puddles cover part of the asphalt and lie in its hollows" {
+    let wet: u64 = 0
+    let wet_height: f32 = 0.0
+    let dry_height: f32 = 0.0
+    for i in 0..1600u64 {
+        let t = drive.TextureLayer.Asphalt.sample((i % 40).to_f32() / 40.0, (i / 40).to_f32() / 40.0)
+        if t.mask > 0.5 {
+            wet += 1
+            wet_height += t.height
+        } else {
+            dry_height += t.height
+        }
+    }
+    assert wet > 320
+    assert wet < 1120
+    assert wet_height / wet.to_f32() < dry_height / (1600 - wet).to_f32()
 }

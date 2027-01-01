@@ -58,6 +58,20 @@ function createImports(gl, memory, hud) {
     },
     gl_texture_layers: (target, size, layers, ptr, len) => gl.texImage3D(target, 0, gl.RGBA8, size, size, layers, 0,
       gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(memory(), ptr >>> 0, len >>> 0)),
+    gl_texture_image: (internal, width, height, format, kind) =>
+      gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, format, kind, null),
+    gl_create_framebuffer: () => keep(gl.createFramebuffer()),
+    gl_bind_framebuffer: (f) => gl.bindFramebuffer(gl.FRAMEBUFFER, objects[f]),
+    gl_attach_texture: (attachment, texture) =>
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, attachment, gl.TEXTURE_2D, objects[texture], 0),
+    gl_create_renderbuffer: () => keep(gl.createRenderbuffer()),
+    gl_attach_renderbuffer: (attachment, r) =>
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, objects[r]),
+    gl_renderbuffer_storage(r, internal, width, height) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, objects[r])
+      gl.renderbufferStorage(gl.RENDERBUFFER, internal, width, height)
+    },
+    gl_front_face: (winding) => gl.frontFace(winding),
     gl_generate_mipmap: (target) => gl.generateMipmap(target),
     gl_texture_parameter: (target, name, value) => gl.texParameteri(target, name, value),
     gl_sharpen: (target, samples) => anisotropy && gl.texParameterf(target, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,

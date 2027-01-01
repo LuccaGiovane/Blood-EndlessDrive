@@ -1,0 +1,21 @@
+/// The mirrored camera used for reflections in the road.
+namespace drive.mirror_tests
+
+test "a point's reflection lands where the mirrored camera draws the point" {
+    let w = drive.World.new(1)
+    let cam = drive.Camera.new()
+    for _ in 0..30u64 { cam.step(w, 0.016) }
+    let direct = cam.projection(1.6).mul(cam.view())
+    let mirrored = drive.mirror_in_road(direct)
+    let above = math.Vec4.new(3.0, 5.0, -30.0, 1.0)
+    let below = math.Vec4.new(3.0, -5.0, -30.0, 1.0)
+    let a = mirrored.mul_vec4(above)
+    let b = direct.mul_vec4(below)
+    assert (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001 && (a.w - b.w).abs() < 0.001
+}
+
+test "points on the road do not move in the mirror" {
+    let m = drive.mirror_in_road(math.Mat4.IDENTITY)
+    let p = m.mul_vec4(math.Vec4.new(2.0, 0.0, -9.0, 1.0))
+    assert p.x == 2.0 && p.y == 0.0 && p.z == -9.0
+}

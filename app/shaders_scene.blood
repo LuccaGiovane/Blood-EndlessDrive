@@ -59,6 +59,8 @@ const SCENE_INPUTS: str = """
     uniform int u_car_count;
     uniform sampler2DArray u_albedo;
     uniform sampler2DArray u_surface;
+    uniform sampler2D u_mirror;
+    uniform vec2 u_screen;
     out vec4 o_color;
 
     """
@@ -153,7 +155,8 @@ const SCENE_LIGHTING: str = """
         return f0 * ab.x + ab.y;
     }
 
-    vec3 shade(Surface s, vec3 view) {
+    // `reflected` is the light arriving from the mirror direction.
+    vec3 shade(Surface s, vec3 view, vec3 reflected) {
         float nv = max(dot(s.normal, view), 0.0);
         vec3 color = KEY_COLOR * brdf(s, view, KEY_DIR);
         for (int i = 0; i < 6; i++) {
@@ -166,12 +169,57 @@ const SCENE_LIGHTING: str = """
             if (reach < 1e-4 || dot(s.normal, light) <= 0.0) continue;
             color += LAMP_COLOR * (LAMP_POWER * reach) * brdf(s, view, light);
         }
-        // Rough surfaces see a wide patch of sky, which the blend towards the normal stands in for.
-        vec3 mirror = reflect(-view, s.normal);
-        vec3 reflected = sky_color(normalize(mix(mirror, s.normal, s.roughness * s.roughness)));
         vec3 irradiance = mix(GROUND_BOUNCE, mix(HORIZON, ZENITH, 0.35), s.normal.y * 0.5 + 0.5);
         vec3 ambient = irradiance * s.albedo * (1.0 - s.metallic) + reflected * environment_response(s, nv);
         return color * mix(1.0, s.occlusion, 0.7) + ambient * s.occlusion;
+    }
+
+    """
+
+/// The wet road. The mirror image was rendered from below the surface with the same screen layout,
+/// so a road pixel finds its reflection at its own screen position.
+const SCENE_ROAD: str = """
+    // Share of the mirrored light that a film of water returns; damp asphalt keeps part of it.
+    float road_reflectance(float water, float nv) {
+        return mix(0.45, 0.95, water) * (0.12 + 0.88 * pow(1.0 - nv, 2.5));
+    }
+
+    vec3 road_reflection(vec2 slope, float blur, float view_distance) {
+        vec2 uv = gl_FragCoord.xy / u_screen;
+        // Ripples shift the image less the further away they are.
+        uv += slope * vec2(0.05, 0.09) / (1.0 + view_distance * 0.06);
+        // Uneven asphalt smears reflections along the view direction, which is vertical on screen.
+        float reach = (0.004 + 0.05 * blur) / (1.0 + view_distance * 0.02);
+        vec3 sum = vec3(0.0);
+        float total = 0.0;
+        for (int i = -3; i <= 3; i++) {
+            float weight = 1.0 - abs(float(i)) * 0.22;
+            sum += textureLod(u_mirror, uv + vec2(0.0, float(i) * reach), blur * 3.5).rgb * weight;
+            total += weight;
+        }
+        // The mirror image is stored display-encoded.
+        return pow(sum / total, vec3(2.2));
+    }
+
+    Surface road_surface(vec3 view, out vec3 mirrored) {
+        vec2 ground = vec2(v_world.x, u_travel - v_world.z);
+        // Both scales divide the 192 m wrap of `u_travel`, so nothing jumps when it restarts.
+        vec4 tone = texture(u_albedo, vec3(ground / 3.0, 3.0));
+        vec4 detail = texture(u_surface, vec3(ground / 3.0, 3.0));
+        float water = texture(u_albedo, vec3(ground / 24.0, 3.0)).a;
+        float paint = road_paint(v_world) * (0.72 + 0.28 * tone.a);
+        vec2 slope = (detail.xy * 2.0 - 1.0) * mix(0.5, 0.04, water);
+
+        Surface s;
+        // Water fills the pores of asphalt, which darkens it everywhere and most in the puddles.
+        s.albedo = mix(tone.rgb * mix(0.42, 0.16, water), vec3(0.34, 0.33, 0.29), paint * mix(1.0, 0.6, water));
+        s.normal = normalize(vec3(slope.x, 1.0, -slope.y));
+        s.roughness = mix(0.4, 0.07, water);
+        s.metallic = 0.0;
+        s.occlusion = contact_shadow(v_world);
+        mirrored = road_reflection(slope, mix(0.6, 0.05, water), distance(u_eye, v_world))
+            * road_reflectance(water, max(view.y, 0.0)) * mix(0.35, 1.0, s.occlusion);
+        return s;
     }
 
     """
@@ -213,12 +261,7 @@ const SCENE_MAIN: str = """
         vec4 detail = texture(u_surface, vec3(scaled, layer));
         vec2 slope = detail.xy * 2.0 - 1.0;
 
-        if (material == 1) {
-            float paint = road_paint(v_world);
-            s.albedo = mix(s.albedo, vec3(0.5, 0.49, 0.43), paint);
-            s.roughness = mix(0.9, 0.6, paint);
-            s.occlusion = contact_shadow(v_world);
-        } else if (material == 2) {
+        if (material == 2) {
             vec2 cell;
             float glass = window_mask(uv, cell) * step(abs(v_local_normal.y), 0.5);
             float lit = step(0.62, hash(cell + floor(v_seed * 977.0) + v_local_normal.xz * 31.0));
@@ -250,7 +293,16 @@ const SCENE_MAIN: str = """
             s.normal = bump(s.normal, tangent, bitangent, slope, 0.5 * wear);
         }
 
-        vec3 color = shade(s, normalize(u_eye - v_world));
+        vec3 view = normalize(u_eye - v_world);
+        // Rough surfaces see a wide patch of sky, which the blend towards the normal stands in for.
+        vec3 reflected = sky_color(normalize(mix(reflect(-view, s.normal), s.normal, s.roughness * s.roughness)));
+        vec3 mirrored = vec3(0.0);
+        if (material == 1) {
+            s = road_surface(view, mirrored);
+            // The mirror image replaces the analytic sky.
+            reflected = vec3(0.0);
+        }
+        vec3 color = shade(s, view, reflected) + mirrored;
         float fog = 1.0 - exp(-pow(distance(u_eye, v_world) * 0.0032, 1.7));
         color = mix(color, HORIZON, fog);
         o_color = vec4(pow(color / (1.0 + color * 0.35) * 1.5, vec3(1.0 / 2.2)), 1.0);
@@ -258,7 +310,7 @@ const SCENE_MAIN: str = """
     """
 
 pub fn scene_fragment() -> str {
-    "${GLSL_HEADER}${SCENE_INPUTS}${GLSL_SKY}${GLSL_LAMPS}${SCENE_PATTERNS}${SCENE_LIGHTING}${SCENE_MAIN}"
+    "${GLSL_HEADER}${SCENE_INPUTS}${GLSL_SKY}${GLSL_LAMPS}${SCENE_PATTERNS}${SCENE_LIGHTING}${SCENE_ROAD}${SCENE_MAIN}"
 }
 
 /// A triangle that covers the screen; it needs no vertex buffer.

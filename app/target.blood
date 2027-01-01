@@ -1,0 +1,35 @@
+/// Off-screen images that passes draw into and later passes read.
+namespace app
+
+@derive(Copy)
+pub struct Target {
+    pub framebuffer: u32
+    pub color: u32
+    priv depth: u32
+    pub width: i32
+    pub height: i32
+}
+
+/// A colour image with a depth buffer. It has no storage until the first `resize`.
+pub fn Target.new(unit: u32) -> Target needs { Gl } {
+    let color = Gl.create_texture()
+    Gl.bind_texture(unit, TEXTURE_2D, color)
+    Gl.texture_parameter(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE)
+    Gl.texture_parameter(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE)
+    Gl.texture_parameter(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR)
+    Gl.texture_parameter(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR_MIPMAP_LINEAR)
+    Target { framebuffer: Gl.create_framebuffer(), color, depth: Gl.create_renderbuffer(), width: 0, height: 0 }
+}
+
+/// Reallocates the images when the size changed.
+pub fn Target.resize(mut t: Target, unit: u32, width: i32, height: i32) needs { Gl } {
+    if t.width == width && t.height == height { return }
+    t.width = width
+    t.height = height
+    Gl.bind_texture(unit, TEXTURE_2D, t.color)
+    Gl.texture_image(RGBA8, width, height, RGBA, UNSIGNED_BYTE)
+    Gl.renderbuffer_storage(t.depth, DEPTH_COMPONENT24, width, height)
+    Gl.bind_framebuffer(t.framebuffer)
+    Gl.attach_texture(COLOR_ATTACHMENT0, t.color)
+    Gl.attach_renderbuffer(DEPTH_ATTACHMENT, t.depth)
+}

@@ -9,6 +9,7 @@ pub struct Texel {
     pub g: f32
     pub b: f32
     /// Brick: how much the wall tint applies. Rust and scratches: how much the layer covers.
+    /// Asphalt: standing water.
     pub mask: f32
     /// 0..1, turned into the normal map.
     pub height: f32
@@ -22,6 +23,7 @@ pub enum TextureLayer {
     Brick
     Rust
     Scratch
+    Asphalt
 }
 
 /// Two RGBA8 images per layer, layers stored one after the other.
@@ -37,6 +39,7 @@ pub fn TextureLayer.sample(layer: TextureLayer, u: f32, v: f32) -> Texel {
         .Brick => brick(u, v),
         .Rust => rust(u, v),
         .Scratch => scratch(u, v),
+        .Asphalt => asphalt(u, v),
     }
 }
 
@@ -46,6 +49,7 @@ priv fn TextureLayer.relief(layer: TextureLayer) -> f32 {
         .Brick => 9.0,
         .Rust => 5.0,
         .Scratch => 3.0,
+        .Asphalt => 6.0,
     }
 }
 
@@ -176,6 +180,22 @@ priv fn scratch(u: f32, v: f32) -> Texel {
         height: 0.7 - lines * 0.6 - wear * 0.1 * grain
         roughness: std.f32.lerp(0.28 + 0.12 * grain, 0.62 + 0.2 * grain, mask)
         metallic: lines * 0.7
+    }
+}
+
+priv fn asphalt(u: f32, v: f32) -> Texel {
+    let stones = noise(u, v, 128, 128, 121) * 0.6 + noise(u, v, 64, 64, 122) * 0.4
+    let hollow = fractal(u, v, 3, 5, 131)
+    let water = 1.0 - std.f32.smoothstep(0.4, 0.54, hollow)
+    let tone = 0.03 + 0.045 * stones + 0.02 * hollow
+    Texel {
+        r: tone
+        g: tone * 1.01
+        b: tone * 1.06
+        mask: water
+        height: 0.35 * stones + 0.5 * hollow
+        roughness: 0.7 + 0.25 * stones
+        metallic: 0.0
     }
 }
 
