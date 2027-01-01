@@ -168,3 +168,15 @@ test "fog lights are the nearest neon signs, nearest first" {
         assert s.fog_lights[i * 8 + 4] + s.fog_lights[i * 8 + 5] + s.fog_lights[i * 8 + 6] > 0.5
     }
 }
+
+test "switching the headlights off swaps the player's car for the unlit one" {
+    let w = drive.World.new(1)
+    let s = drive.Scene.new()
+    s.build(w)
+    assert s.batch(.PlayerCar).len() == drive.INSTANCE_FLOATS
+    assert s.batch(.PlayerCarUnlit).len() == 0
+    w.input(.ToggleHeadlights)
+    s.build(w)
+    assert s.batch(.PlayerCar).len() == 0
+    assert s.batch(.PlayerCarUnlit).len() == drive.INSTANCE_FLOATS
+}

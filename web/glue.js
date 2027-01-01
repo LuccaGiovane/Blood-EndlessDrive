@@ -95,7 +95,10 @@ function createImports(gl, memory, hud) {
   }
 }
 
-const KEYS = { KeyA: 0, ArrowLeft: 0, KeyD: 1, ArrowRight: 1, Escape: 2, KeyR: 3 }
+const KEYS = { KeyA: 0, ArrowLeft: 0, KeyD: 1, ArrowRight: 1, Escape: 2, KeyR: 3, KeyF: 6 }
+const BOOST_KEYS = ['KeyW', 'ArrowUp']
+const BOOST_ON = 4
+const BOOST_OFF = 5
 const PHASES = ['playing', 'paused', 'over']
 const MAX_PIXEL_RATIO = 1.5
 
@@ -153,7 +156,21 @@ export async function createGame({ canvas, root, seed }) {
         }
       }
       requestAnimationFrame(tick)
+      // Both boost keys may be down at once, so boost ends only when the last one is released.
+      const held = new Set()
+      const release = (code) => {
+        if (held.delete(code) && held.size === 0) exports.game_input(handle, BOOST_OFF)
+      }
+      addEventListener('keyup', (event) => release(event.code))
+      // A window without focus never hears the release.
+      addEventListener('blur', () => [...held].forEach(release))
       addEventListener('keydown', (event) => {
+        if (BOOST_KEYS.includes(event.code) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault()
+          if (held.size === 0) exports.game_input(handle, BOOST_ON)
+          held.add(event.code)
+          return
+        }
         const action = KEYS[event.code]
         if (action === undefined || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
         event.preventDefault()

@@ -17,7 +17,9 @@ The scripts expect BLOOD 0.0.30 in `.toolchain/blood` and LLVM 23 in `.toolchain
 
 | Key | Action |
 | --- | --- |
-| A / D or arrows | Change lane |
+| A / D or left / right arrows | Change lane |
+| W or up arrow (hold) | Speed up |
+| F | Headlights on or off |
 | Esc | Pause or resume |
 | R | Restart after a crash |
 

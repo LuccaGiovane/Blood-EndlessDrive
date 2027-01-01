@@ -67,3 +67,23 @@ test "a driver who never steers eventually crashes" (seed: u64) {
     assert w.phase == drive.Phase.GameOver
 }
 
+test "traffic stays passable for a driver who keeps boosting" (seed: u64) {
+    let w = drive.World.new(seed)
+    w.input(.BoostOn)
+    for frame in 0..3600u64 {
+        if frame % 6 == 0 { autopilot(mut w) }
+        w.step(DT)
+    }
+    assert w.phase == drive.Phase.Playing
+}
+
+test "traffic stays passable when boost goes on and off" (seed: u64) {
+    let w = drive.World.new(seed)
+    for frame in 0..3600u64 {
+        if frame % 240 == 0 { w.input(.BoostOn) }
+        if frame % 240 == 120 { w.input(.BoostOff) }
+        if frame % 6 == 0 { autopilot(mut w) }
+        w.step(DT)
+    }
+    assert w.phase == drive.Phase.Playing
+}

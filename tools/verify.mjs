@@ -87,6 +87,9 @@ async function openPage(origin, url) {
     },
     steps: (seconds) => run(`for (let i = 0; i < ${Math.round(seconds * 60)}; i++) game.frame(1 / 60)`),
     shot: async (name) => writeFile(join(out, `${name}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')),
+    hold: (code) => send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: code }),
+    release: (code) => send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: code }),
+    speed: () => run('Number(document.querySelector("[data-speed]").textContent)'),
     key: async (code) => {
       for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, code, key: code })
     },
@@ -108,6 +111,9 @@ async function screenshots(origin, base) {
   await page.run('game.input(0)')
   await page.steps(0.2)
   await page.shot('lane-change')
+  await page.run('game.input(6)')
+  await page.steps(0.1)
+  await page.shot('headlights-off')
   check('no WebGL errors', (await page.run('game.gl.getError()')) === 0)
   check('no page errors while stepping', page.problems.length === 0, page.problems.join(' | ').slice(0, 600))
 }
@@ -160,6 +166,22 @@ async function timing(origin, base) {
     `${result.full.toFixed(1)} ms at ${WIDTH}x${HEIGHT}, ${result.settled.toFixed(1)} ms at the adapted scale,${result.gpu}`)
 }
 
+/** Boost through the real page, clock and keyboard. */
+async function boost(origin, base) {
+  const page = await openPage(origin, `${base}/?seed=7`)
+  // The display clock keeps running, so these waits stay well before the first possible crash.
+  await page.hold('KeyW')
+  await page.hold('ArrowUp')
+  await page.release('KeyW')
+  await sleep(1800)
+  const fast = await page.speed()
+  check('boost lasts until the last key is released', fast > 90, `${fast} km/h`)
+  await page.run('dispatchEvent(new Event("blur"))')
+  await sleep(1200)
+  const slow = await page.speed()
+  check('losing focus ends the boost', slow < fast - 8, `${slow} km/h`)
+}
+
 /** Plays through the real page with the real clock and keyboard. */
 async function gameplay(origin, base) {
   const page = await openPage(origin, `${base}/?seed=7`)
@@ -201,6 +223,8 @@ try {
   // Timing runs alone so the other pages do not compete for the GPU.
   await timing(browser.origin, base)
   await Promise.all([screenshots, drawCalls, gameplay].map((run) => run(browser.origin, base)))
+  // Chrome stops the display clock of tabs behind the newest one, so real-time checks take turns.
+  await boost(browser.origin, base)
 } finally {
   await browser.close()
   server.close()
