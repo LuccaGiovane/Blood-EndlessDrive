@@ -46,6 +46,7 @@ pub struct Renderer {
     /// The scene as drawn, then with its samples averaged.
     priv samples: Multisample
     priv color: Target
+    priv volume: Volume
     priv bloom: Bloom
     priv composite: u32
 }
@@ -115,9 +116,10 @@ pub fn Renderer.new() -> Renderer needs { Gl } {
             eye: Gl.uniform(sky, "u_eye")
         }
         screen: Gl.create_vertex_array()
-        mirror: Target.new(LINEAR_MIPMAP_LINEAR, true)
+        mirror: Target.new(LINEAR_MIPMAP_LINEAR, .Buffer)
         samples: Multisample.new()
-        color: Target.new(LINEAR, false)
+        color: Target.new(LINEAR, .Texture)
+        volume: Volume.new()
         bloom: Bloom.new()
         composite
     }
@@ -141,6 +143,8 @@ pub struct Frame {
     pub travel: f32
     /// x, z and heading of the player's headlights.
     pub headlight: math.Vec3
+    /// How far the fog has drifted, in metres.
+    pub wind: f32
 }
 
 /// Draws a frame at `f`'s size and presents it on a canvas of `canvas_width` by `canvas_height`.
@@ -154,6 +158,8 @@ pub fn Renderer.draw(mut r: Renderer, scene: drive.Scene, f: Frame, canvas_width
 
     Gl.disable(DEPTH_TEST)
     Gl.bind_vertex_array(r.screen)
+    let air = r.volume.render(r.color, scene, f)
+    r.bloom.add(air, r.color)
     let glow = r.bloom.render(r.color)
     Gl.bind_framebuffer(0)
     Gl.viewport(canvas_width, canvas_height)
@@ -177,7 +183,7 @@ priv fn Renderer.draw_mirror(mut r: Renderer, scene: drive.Scene, f: Frame) need
     Gl.front_face(CLOCKWISE)
     let eye = math.Vec3.new(f.eye.x, -f.eye.y, f.eye.z)
     let view_projection = drive.mirror_in_road(f.view_projection)
-    r.draw_world(scene, Frame { width: r.mirror.width, height: r.mirror.height, view_projection, eye, travel: f.travel, headlight: f.headlight }, true)
+    r.draw_world(scene, Frame { width: r.mirror.width, height: r.mirror.height, view_projection, eye, travel: f.travel, headlight: f.headlight, wind: f.wind }, true)
     Gl.front_face(COUNTER_CLOCKWISE)
     Gl.bind_texture(MIRROR_UNIT, TEXTURE_2D, r.mirror.color)
     Gl.generate_mipmap(TEXTURE_2D)

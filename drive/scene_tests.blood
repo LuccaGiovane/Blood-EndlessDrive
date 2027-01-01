@@ -151,3 +151,20 @@ test "neon signs line the street" {
     let s = scene_at(1000.0)
     assert s.batch(.NeonBlade).len() + s.batch(.NeonBoard).len() > 20 * drive.INSTANCE_FLOATS
 }
+
+test "fog lights are the nearest neon signs, nearest first" {
+    let s = scene_at(1000.0)
+    let count = s.fog_lights.len() / 8
+    assert count > 0
+    assert count <= drive.MAX_FOG_LIGHTS
+    let previous: f32 = 1000.0
+    for i in 0..count {
+        let z = s.fog_lights[i * 8 + 2]
+        assert z <= 20.0
+        assert z <= previous + 24.0
+        previous = z
+        // Lights hang over the pavement, and carry a colour.
+        assert s.fog_lights[i * 8].abs() > drive.ROAD_HALF_WIDTH
+        assert s.fog_lights[i * 8 + 4] + s.fog_lights[i * 8 + 5] + s.fog_lights[i * 8 + 6] > 0.5
+    }
+}

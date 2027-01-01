@@ -1,0 +1,154 @@
+/// GLSL for light scattered by the night air.
+namespace app
+
+const VOLUME_INPUT: str = """
+    in vec2 v_uv;
+    uniform sampler2D u_depth;
+    uniform sampler2DArray u_albedo;
+    uniform mat4 u_inverse_view_projection;
+    uniform vec3 u_eye;
+    uniform float u_travel;
+    uniform float u_wind;
+    uniform vec3 u_headlight;
+    uniform vec4 u_cars[16];
+    uniform int u_car_count;
+    uniform vec4 u_fog_lights[16];
+    uniform int u_fog_light_count;
+    out vec4 o_color;
+
+    """
+
+/// Walks each view ray from the eye to the first surface and adds up the light that the fog turns
+/// towards the camera. Every step asks which lamps, headlights and signs reach that point of air.
+const VOLUME_MAIN: str = """
+    const int STEPS = 16;
+    const float RANGE = 130.0;
+    const vec3 BEAM_COLOR = vec3(1.0, 0.93, 0.8);
+
+    // Fog is thicker near the ground and drifts in banks. The pattern repeats every 48 m, which
+    // divides the 192 m wrap of `u_travel`.
+    float fog_density(vec3 p) {
+        vec2 at = vec2(p.x + p.y * 0.8 + u_wind, u_travel - p.z + p.y * 0.5);
+        float banks = textureLod(u_albedo, vec3(at / 48.0, 3.0), 4.0).a;
+        return (0.35 + 1.1 * banks) * exp(-max(p.y, 0.0) * 0.11);
+    }
+
+    // Water droplets throw light forwards: beams pointing at the camera look far brighter.
+    float forward_scatter(float c) {
+        const float g = 0.62;
+        return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.25 + 0.12;
+    }
+
+    // 0 when a car stands between `light` and `p`. Cars are boxes up to 1.5 m tall.
+    float beam_visibility(vec3 light, vec3 p, int owner) {
+        vec3 ray = p - light;
+        vec3 inv = 1.0 / (ray + vec3(1e-4));
+        for (int i = 0; i < min(u_car_count, 6); i++) {
+            if (i == owner) continue;
+            vec3 centre = vec3(u_cars[i].x, 0.75, u_cars[i].y), half_size = vec3(u_cars[i].z, 0.75, u_cars[i].w);
+            vec3 a = (centre - half_size - light) * inv, b = (centre + half_size - light) * inv;
+            vec3 lo = min(a, b), hi = max(a, b);
+            float enter = max(max(lo.x, lo.y), max(lo.z, 0.0)), leave = min(min(hi.x, hi.y), min(hi.z, 1.0));
+            if (enter < leave) return 0.0;
+        }
+        return 1.0;
+    }
+
+    float beam(vec3 p, vec3 light, vec3 axis, vec3 view, int owner) {
+        vec3 to = p - light;
+        float d2 = dot(to, to);
+        vec3 dir = to / sqrt(d2);
+        float cone = smoothstep(0.955, 0.995, dot(dir, axis));
+        if (cone <= 0.0) return 0.0;
+        return cone / (d2 + 9.0) * forward_scatter(dot(dir, -view)) * beam_visibility(light, p, owner);
+    }
+
+    vec3 light_in_air(vec3 p, vec3 view) {
+        vec3 sum = vec3(0.0);
+        // A lamp's beam stays within its own cell, so only the pair overhead matters.
+        for (int i = 2; i < 4; i++) {
+            vec3 lamp;
+            if (!lamp_position(p, i, lamp)) continue;
+            vec3 to = lamp - p;
+            float d2 = dot(to, to);
+            float down = to.y / sqrt(d2);
+            sum += LAMP_COLOR * 23.0 * smoothstep(0.74, 0.9, down) / (d2 + 12.0);
+        }
+
+        float c = cos(u_headlight.z), s = sin(u_headlight.z);
+        vec3 ahead = normalize(vec3(-s, -0.035, -c));
+        for (float side = -1.0; side < 2.0; side += 2.0) {
+            vec3 light = vec3(u_headlight.x + c * 0.68 * side, 0.6, u_headlight.y - s * 0.68 * side);
+            sum += BEAM_COLOR * 150.0 * beam(p, light, ahead, view, 0);
+        }
+
+        // Oncoming traffic is on the left half of the road, facing the camera.
+        for (int i = 1; i < min(u_car_count, 9); i++) {
+            vec4 car = u_cars[i];
+            if (car.x > 0.0 || p.z < car.y) continue;
+            sum += BEAM_COLOR * 26.0 * beam(p, vec3(car.x, 0.65, car.y + car.w), vec3(0.0, -0.03, 1.0), view, i);
+        }
+
+        for (int i = 0; i < u_fog_light_count; i++) {
+            vec3 to = u_fog_lights[i * 2].xyz - p;
+            sum += u_fog_lights[i * 2 + 1].rgb * 1.5 / (dot(to, to) + 2.0);
+        }
+        return sum;
+    }
+
+    // Ordered offsets in a 4 by 4 pattern; the blur averages exactly one pattern away.
+    float jitter() {
+        ivec2 p = ivec2(gl_FragCoord.xy) & 3;
+        int a = p.x ^ p.y;
+        return (float(((a & 1) << 3) | ((p.y & 1) << 2) | ((a & 2)) | ((p.y & 2) >> 1)) + 0.5) / 16.0;
+    }
+
+    void main() {
+        float depth = textureLod(u_depth, v_uv, 0.0).r;
+        vec4 hit = u_inverse_view_projection * vec4(v_uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec3 ray = hit.xyz / hit.w - u_eye;
+        float reach = min(length(ray), RANGE);
+        vec3 view = normalize(ray);
+        vec3 light = vec3(0.0);
+        float clarity = 1.0, near = 0.0, offset = jitter();
+        for (int i = 0; i < STEPS; i++) {
+            // Steps grow with distance, spending detail where the beams are large on screen.
+            float t = float(i + 1) / float(STEPS);
+            float far = reach * t * (0.25 + 0.75 * t);
+            float span = far - near;
+            vec3 p = u_eye + view * (near + span * offset);
+            float density = fog_density(p);
+            light += light_in_air(p, view) * (density * span * clarity * 0.055);
+            clarity *= exp(-density * span * 0.006);
+            near = far;
+        }
+        o_color = vec4(light, 1.0);
+    }
+    """
+
+/// Averages the 4 by 4 sampling pattern without mixing the air in front of an object with the air
+/// behind it.
+const VOLUME_BLUR: str = """
+    uniform sampler2D u_depth;
+
+    float view_distance(vec2 uv) { return 1.0 / (1.0005 - textureLod(u_depth, uv, 0.0).r); }
+
+    void main() {
+        float here = view_distance(v_uv);
+        vec3 sum = vec3(0.0);
+        float total = 0.0;
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+                vec2 uv = v_uv + (vec2(x, y) - 1.5) * u_texel;
+                float w = 1.0 / (0.02 + abs(view_distance(uv) - here) / here);
+                sum += texture(u_source, uv).rgb * w;
+                total += w;
+            }
+        }
+        o_color = vec4(sum / total, 1.0);
+    }
+    """
+
+pub fn volume_fragment() -> str { "${GLSL_HEADER}${VOLUME_INPUT}${GLSL_LAMPS}${VOLUME_MAIN}" }
+
+pub fn volume_blur_fragment() -> str { "${GLSL_HEADER}${POST_INPUT}${VOLUME_BLUR}" }

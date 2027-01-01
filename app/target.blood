@@ -2,11 +2,22 @@
 /// colour in R11F_G11F_B10F: the range of half floats at half the memory traffic.
 namespace app
 
+@derive(Copy, Eq)
+pub enum DepthKind {
+    None
+    /// For depth testing only.
+    Buffer
+    /// Readable by later passes.
+    Texture
+}
+
 @derive(Copy)
 pub struct Target {
     pub framebuffer: u32
     pub color: u32
-    priv depth: u32
+    /// A renderbuffer or a texture, as `depth_kind` says; 0 when there is none.
+    pub depth: u32
+    priv depth_kind: DepthKind
     pub width: i32
     pub height: i32
 }
@@ -14,17 +25,26 @@ pub struct Target {
 /// Texture unit for creating images. Nothing keeps a texture bound here between passes.
 const SETUP_UNIT: u32 = 7
 
-/// An image without storage until the first `resize`. `filter` applies when it is shrunk.
-pub fn Target.new(filter: u32, with_depth: bool) -> Target needs { Gl } {
-    let color = Gl.create_texture()
-    Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, color)
+priv fn create_image(filter: u32, magnify: u32) -> u32 needs { Gl } {
+    let image = Gl.create_texture()
+    Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, image)
     Gl.texture_parameter(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE)
     Gl.texture_parameter(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE)
-    Gl.texture_parameter(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR)
+    Gl.texture_parameter(TEXTURE_2D, TEXTURE_MAG_FILTER, magnify)
     Gl.texture_parameter(TEXTURE_2D, TEXTURE_MIN_FILTER, filter)
     Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, 0)
-    let depth = if with_depth { Gl.create_renderbuffer() } else { 0 }
-    Target { framebuffer: Gl.create_framebuffer(), color, depth, width: 0, height: 0 }
+    image
+}
+
+/// An image without storage until the first `resize`. `filter` applies when it is shrunk.
+pub fn Target.new(filter: u32, depth_kind: DepthKind) -> Target needs { Gl } {
+    let depth = match depth_kind {
+        .None => 0,
+        .Buffer => Gl.create_renderbuffer(),
+        // Depth formats cannot be filtered.
+        .Texture => create_image(NEAREST, NEAREST),
+    }
+    Target { framebuffer: Gl.create_framebuffer(), color: create_image(filter, LINEAR), depth, depth_kind, width: 0, height: 0 }
 }
 
 /// Reallocates the images when the size changed.
@@ -32,15 +52,23 @@ pub fn Target.resize(mut t: Target, width: i32, height: i32) needs { Gl } {
     if t.width == width && t.height == height { return }
     t.width = width
     t.height = height
+    Gl.bind_framebuffer(t.framebuffer)
     Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, t.color)
     Gl.texture_image(R11F_G11F_B10F, width, height, RGB, HALF_FLOAT)
-    Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, 0)
-    Gl.bind_framebuffer(t.framebuffer)
     Gl.attach_texture(COLOR_ATTACHMENT0, t.color)
-    if t.depth != 0 {
-        Gl.renderbuffer_storage(t.depth, 0, DEPTH_COMPONENT24, width, height)
-        Gl.attach_renderbuffer(DEPTH_ATTACHMENT, t.depth)
+    match t.depth_kind {
+        .None => {},
+        .Buffer => {
+            Gl.renderbuffer_storage(t.depth, 0, DEPTH_COMPONENT24, width, height)
+            Gl.attach_renderbuffer(DEPTH_ATTACHMENT, t.depth)
+        },
+        .Texture => {
+            Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, t.depth)
+            Gl.texture_image(DEPTH_COMPONENT24, width, height, DEPTH_COMPONENT, UNSIGNED_INT)
+            Gl.attach_texture(DEPTH_ATTACHMENT, t.depth)
+        },
     }
+    Gl.bind_texture(SETUP_UNIT, TEXTURE_2D, 0)
 }
 
 /// Selects the image for drawing.
@@ -76,7 +104,7 @@ pub fn Multisample.resize(mut m: Multisample, width: i32, height: i32) needs { G
     Gl.attach_renderbuffer(DEPTH_ATTACHMENT, m.depth)
 }
 
-/// Averages the samples into `into`, which has the same size.
+/// Averages the samples into `into`, which has the same size and a depth texture.
 pub fn Multisample.resolve(m: Multisample, into: Target) needs { Gl } {
-    Gl.blit(m.framebuffer, into.framebuffer, m.width, m.height, COLOR_BIT)
+    Gl.blit(m.framebuffer, into.framebuffer, m.width, m.height, COLOR_BIT | DEPTH_BIT)
 }

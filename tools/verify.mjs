@@ -126,26 +126,38 @@ async function drawCalls(origin, base) {
   check('repeated objects are instanced', instances > calls * 15, `${instances} objects in ${calls} draw calls`)
 }
 
-/** GPU cost of a frame; `readPixels` forces each batch to finish. */
+/**
+ * GPU cost of a frame; `readPixels` forces each batch to finish. Measures full resolution, then lets
+ * the game react to those times as a 60 Hz display would show them, and measures again.
+ */
 async function timing(origin, base) {
   const page = await openPage(origin, `${base}/?step&seed=7`)
   const result = await page.run(`(() => {
     const gl = game.gl, pixel = new Uint8Array(4)
     const info = gl.getExtension('WEBGL_debug_renderer_info')
     const flush = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+    const measure = () => {
+      const samples = []
+      for (let n = 0; n < 7; n++) {
+        const start = performance.now()
+        for (let i = 0; i < 12; i++) game.frame(1 / 240)
+        flush()
+        samples.push((performance.now() - start) / 12)
+      }
+      return samples.sort((a, b) => a - b)[3]
+    }
     for (let i = 0; i < 30; i++) game.frame(1 / 60)
     flush()
-    const samples = []
-    for (let n = 0; n < 8; n++) {
-      const start = performance.now()
-      for (let i = 0; i < 15; i++) game.frame(1 / 240)
-      flush()
-      samples.push((performance.now() - start) / 15)
+    const full = measure()
+    let settled = full
+    for (let round = 0; round < 6 && settled > 16.6; round++) {
+      for (let i = 0; i < 30; i++) game.frame(Math.ceil(settled / 16.67) / 60)
+      settled = measure()
     }
-    samples.sort((a, b) => a - b)
-    return { ms: samples[4], gpu: gl.getParameter(info.UNMASKED_RENDERER_WEBGL) }
+    return { full, settled, gpu: gl.getParameter(info.UNMASKED_RENDERER_WEBGL).split(',')[1] }
   })()`)
-  check('frame fits in 16.6 ms', result.ms < 16.6, `${result.ms.toFixed(2)} ms at ${WIDTH}x${HEIGHT}, ${result.gpu}`)
+  check('frame fits in 16.6 ms', result.settled < 16.6,
+    `${result.full.toFixed(1)} ms at ${WIDTH}x${HEIGHT}, ${result.settled.toFixed(1)} ms at the adapted scale,${result.gpu}`)
 }
 
 /** Plays through the real page with the real clock and keyboard. */

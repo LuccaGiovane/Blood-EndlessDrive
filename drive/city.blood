@@ -107,11 +107,15 @@ priv fn Scene.add_neon(mut s: Scene, cell: i64, side: u64, x: f32, z: f32, yaw: 
     if cell_random(cell, side, 51) < 0.5 {
         let (r, g, b) = NEON_TINTS[(cell_random(cell, side, 52) * 5.99).to_u64()]
         let slot = (cell_random(cell, side, 53) * 2.99).floor() - 1.0
-        s.add(.NeonBlade, Instance { x, y: 4.2, z: z + slot * 2.0 * BAY + BAY * 0.5, yaw, r, g, b })
+        let sign_z = z + slot * 2.0 * BAY + BAY * 0.5
+        s.add(.NeonBlade, Instance { x, y: 4.2, z: sign_z, yaw, r, g, b })
+        s.add_fog_light(x * 0.93, 6.8, sign_z, r, g, b)
     }
     if cell_random(cell, side, 54) < 0.4 {
         let (r, g, b) = NEON_TINTS[(cell_random(cell, side, 55) * 5.99).to_u64()]
-        s.add(.NeonBoard, Instance { x, y: 3.55, z: z - 2.0 * BAY + cell_random(cell, side, 56) * 4.0 * BAY, yaw, r, g, b })
+        let sign_z = z - 2.0 * BAY + cell_random(cell, side, 56) * 4.0 * BAY
+        s.add(.NeonBoard, Instance { x, y: 3.55, z: sign_z, yaw, r, g, b })
+        s.add_fog_light(x * 0.95, 4.2, sign_z, r, g, b)
     }
 }
 

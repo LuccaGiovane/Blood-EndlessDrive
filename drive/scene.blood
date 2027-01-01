@@ -24,15 +24,20 @@ pub struct Instance {
 /// Most car footprints the shaders accept; the nearest ones are kept.
 pub const MAX_FOOTPRINTS: u64 = 16
 
+/// Most neon signs that light the fog at once.
+pub const MAX_FOG_LIGHTS: u64 = 8
+
 pub struct Scene {
     priv batches: Vec<Vec<f32>>
     /// x, z, half width and half length of nearby cars, player first.
     pub footprints: Vec<f32>
+    /// Position 3, unused 1, colour 3, unused 1 per nearby neon sign.
+    pub fog_lights: Vec<f32>
 }
 
 pub fn Scene.new() -> Scene { 
     let batches = Vec.from_fn(MeshKind.COUNT) { _ => Vec.new<f32>() }
-    Scene { batches, footprints: [] }
+    Scene { batches, footprints: [], fog_lights: [] }
  }
 
 /// The packed instances of one mesh.
@@ -52,6 +57,7 @@ pub fn Scene.add(mut s: Scene, kind: MeshKind, i: Instance) {
 pub fn Scene.build(mut s: Scene, w: World) {
     for b in mut s.batches { b.clear() }
     s.footprints.clear()
+    s.fog_lights.clear()
     s.add(.Ground, Instance { x: 0.0, z: 0.0 })
     s.add_city(w.player.distance)
     let p = w.player
@@ -65,6 +71,12 @@ priv fn Scene.add_footprint(mut s: Scene, kind: CarKind, x: f32, z: f32) {
     if s.footprints.len() >= MAX_FOOTPRINTS * 4 || z < -120.0 { return }
     let (width, length) = kind.size()
     for v in [x, z, width * 0.5, length * 0.5] { s.footprints.push(v) }
+}
+
+/// Cells are visited from near to far, so keeping the first ones keeps the nearest.
+pub fn Scene.add_fog_light(mut s: Scene, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32) {
+    if z > 20.0 || s.fog_lights.len() >= MAX_FOG_LIGHTS * 8 { return }
+    for v in [x, y, z, 0.0, r, g, b, 0.0] { s.fog_lights.push(v) }
 }
 
 const CAR_PAINTS: [(f32, f32, f32); 7] = [

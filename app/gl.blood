@@ -87,3 +87,6 @@ pub const COLOR_ATTACHMENT0: u32 = 0x8CE0
 pub const DEPTH_ATTACHMENT: u32 = 0x8D00
 pub const CLOCKWISE: u32 = 0x0900
 pub const COUNTER_CLOCKWISE: u32 = 0x0901
+pub const NEAREST: u32 = 0x2600
+pub const DEPTH_COMPONENT: u32 = 0x1902
+pub const UNSIGNED_INT: u32 = 0x1405

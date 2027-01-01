@@ -1,0 +1,83 @@
+/// Volumetric lighting: a quarter-resolution march through the fog, rebuilt at half resolution with
+/// the depth as a guide and added to the scene before bloom so bright air glows too.
+namespace app
+
+const DEPTH_UNIT: u32 = 5
+
+@derive(Copy)
+struct MarchProgram {
+    id: u32
+    inverse_view_projection: i32
+    eye: i32
+    travel: i32
+    wind: i32
+    headlight: i32
+    cars: i32
+    car_count: i32
+    fog_lights: i32
+    fog_light_count: i32
+}
+
+pub struct Volume {
+    priv march: MarchProgram
+    priv blur: u32
+    priv blur_texel: i32
+    priv raw: Target
+    priv smooth: Target
+}
+
+pub fn Volume.new() -> Volume needs { Gl } {
+    let march = Gl.program(SCREEN_VERTEX, volume_fragment())
+    Gl.use_program(march)
+    Gl.set1i(Gl.uniform(march, "u_depth"), DEPTH_UNIT.to_i32())
+    Gl.set1i(Gl.uniform(march, "u_albedo"), ALBEDO_UNIT.to_i32())
+    let blur = Gl.program(SCREEN_VERTEX, volume_blur_fragment())
+    Gl.use_program(blur)
+    Gl.set1i(Gl.uniform(blur, "u_depth"), DEPTH_UNIT.to_i32())
+    Gl.set1i(Gl.uniform(blur, "u_source"), SOURCE_UNIT.to_i32())
+    Volume {
+        march: MarchProgram {
+            id: march
+            inverse_view_projection: Gl.uniform(march, "u_inverse_view_projection")
+            eye: Gl.uniform(march, "u_eye")
+            travel: Gl.uniform(march, "u_travel")
+            wind: Gl.uniform(march, "u_wind")
+            headlight: Gl.uniform(march, "u_headlight")
+            cars: Gl.uniform(march, "u_cars")
+            car_count: Gl.uniform(march, "u_car_count")
+            fog_lights: Gl.uniform(march, "u_fog_lights")
+            fog_light_count: Gl.uniform(march, "u_fog_light_count")
+        }
+        blur
+        blur_texel: Gl.uniform(blur, "u_texel")
+        raw: Target.new(LINEAR, .None)
+        smooth: Target.new(LINEAR, .None)
+    }
+}
+
+/// Returns the scattered light for the scene whose depth is in `color`. Expects depth testing off
+/// and a vertex array bound.
+pub fn Volume.render(mut v: Volume, color: Target, scene: drive.Scene, f: Frame) -> Target needs { Gl } {
+    v.raw.resize(std.num.max(f.width / 4, 1), std.num.max(f.height / 4, 1))
+    v.smooth.resize(std.num.max(f.width / 2, 1), std.num.max(f.height / 2, 1))
+    Gl.bind_texture(DEPTH_UNIT, TEXTURE_2D, color.depth)
+
+    let m = v.march
+    Gl.use_program(m.id)
+    Gl.set_matrix(m.inverse_view_projection, columns(f.view_projection.try_inverse() ?? math.Mat4.IDENTITY))
+    Gl.set3f(m.eye, f.eye.x, f.eye.y, f.eye.z)
+    Gl.set1f(m.travel, f.travel)
+    Gl.set1f(m.wind, f.wind)
+    Gl.set3f(m.headlight, f.headlight.x, f.headlight.y, f.headlight.z)
+    Gl.set4fv(m.cars, scene.footprints)
+    Gl.set1i(m.car_count, (scene.footprints.len() / 4).to_i32())
+    Gl.set4fv(m.fog_lights, scene.fog_lights)
+    Gl.set1i(m.fog_light_count, (scene.fog_lights.len() / 8).to_i32())
+    v.raw.begin()
+    Gl.draw_arrays(TRIANGLES, 0, 3)
+
+    Gl.use_program(v.blur)
+    filter(v.raw, v.smooth, v.blur_texel)
+    Gl.bind_texture(DEPTH_UNIT, TEXTURE_2D, 0)
+    v.smooth
+}

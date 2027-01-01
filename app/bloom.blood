@@ -23,7 +23,7 @@ pub struct Bloom {
 
 pub fn Bloom.new() -> Bloom needs { Gl } {
     let levels: Vec<Target> = []
-    for _ in 0..LEVELS { levels.push(Target.new(LINEAR, false)) }
+    for _ in 0..LEVELS { levels.push(Target.new(LINEAR, .None)) }
     let down = Gl.program(SCREEN_VERTEX, bloom_down_fragment())
     Gl.use_program(down)
     Gl.set1i(Gl.uniform(down, "u_source"), SOURCE_UNIT.to_i32())
@@ -37,11 +37,21 @@ pub fn Bloom.new() -> Bloom needs { Gl } {
     }
 }
 
-priv fn filter(source: Target, into: Target, texel: i32) needs { Gl } {
+/// Draws `source` through the current program into `into`.
+pub fn filter(source: Target, into: Target, texel: i32) needs { Gl } {
     Gl.bind_texture(SOURCE_UNIT, TEXTURE_2D, source.color)
     Gl.set2f(texel, 1.0 / source.width.to_f32(), 1.0 / source.height.to_f32())
     into.begin()
     Gl.draw_arrays(TRIANGLES, 0, 3)
+}
+
+/// Adds a smaller image to `into` through the same tent filter that the glow uses.
+pub fn Bloom.add(b: Bloom, source: Target, into: Target) needs { Gl } {
+    Gl.use_program(b.up.id)
+    Gl.enable(BLEND)
+    Gl.blend_func(ONE, ONE)
+    filter(source, into, b.up.texel)
+    Gl.disable(BLEND)
 }
 
 /// Returns the glow image for `scene`. Expects depth testing off and a vertex array bound.
@@ -54,13 +64,9 @@ pub fn Bloom.render(mut b: Bloom, scene: Target) -> Target needs { Gl } {
         filter(source, b.levels[i], b.down.texel)
         source = b.levels[i]
     }
-    Gl.use_program(b.up.id)
-    Gl.enable(BLEND)
-    Gl.blend_func(ONE, ONE)
     for i in 1..LEVELS {
         let from = LEVELS - i
-        filter(b.levels[from], b.levels[from - 1], b.up.texel)
+        b.add(b.levels[from], b.levels[from - 1])
     }
-    Gl.disable(BLEND)
     b.levels[0]
 }
