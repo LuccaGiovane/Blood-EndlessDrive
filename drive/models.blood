@@ -15,8 +15,13 @@ pub enum MeshKind {
     StreetSign
     TrafficLight
     Hydrant
+    Bollard
     Bin
     Tree
+    Bench
+    AirUnit
+    Awning
+    WaterTank
     PlayerCar
     Sedan
     Taxi
@@ -24,11 +29,11 @@ pub enum MeshKind {
     Truck
 }
 
-pub const MeshKind.COUNT: u64 = 17
+pub const MeshKind.COUNT: u64 = 22
 
-pub const MeshKind.ALL: [MeshKind; 17] = [
+pub const MeshKind.ALL: [MeshKind; 22] = [
     .Ground, .Sidewalk, .CrossStreet, .Block, .Tower, .LampPost, .SpeedSign, .StreetSign, .TrafficLight,
-    .Hydrant, .Bin, .Tree, .PlayerCar, .Sedan, .Taxi, .Van, .Truck,
+    .Hydrant, .Bollard, .Bin, .Tree, .Bench, .AirUnit, .Awning, .WaterTank, .PlayerCar, .Sedan, .Taxi, .Van, .Truck,
 ]
 
 /// Position of a kind in `ALL`, which is also its batch and vertex-array slot.
@@ -72,8 +77,13 @@ pub fn build_mesh(kind: MeshKind) -> Vec<f32> {
         .StreetSign => street_sign(mut m),
         .TrafficLight => traffic_light(mut m),
         .Hydrant => hydrant(mut m),
+        .Bollard => bollard(mut m),
         .Bin => bin(mut m),
         .Tree => tree(mut m),
+        .Bench => bench(mut m),
+        .AirUnit => air_unit(mut m),
+        .Awning => awning(mut m),
+        .WaterTank => water_tank(mut m),
         .PlayerCar => player_car(mut m),
         .Sedan => sedan(mut m),
         .Taxi => {
@@ -207,6 +217,11 @@ priv fn hydrant(mut m: Vec<f32>) {
     put_tube(mut m, math.Vec3.new(-0.22, 0.45, 0.0), math.Vec3.new(0.22, 0.45, 0.0), 0.06, 0.06, 6, red)
 }
 
+priv fn bollard(mut m: Vec<f32>) {
+    put_tube(mut m, math.Vec3.ZERO, math.Vec3.new(0.0, 0.78, 0.0), 0.06, 0.05, 7, METAL)
+    put_tube(mut m, math.Vec3.new(0.0, 0.78, 0.0), math.Vec3.new(0.0, 0.88, 0.0), 0.07, 0.03, 7, grey(0.5))
+}
+
 priv fn bin(mut m: Vec<f32>) {
     let shell = Style { r: 0.07, g: 0.13, b: 0.1, material: MAT_METAL }
     put_hull(mut m, sym(0.24, -0.24, 0.24), 0.0, sym(0.3, -0.3, 0.3), 0.9, shell)
@@ -221,6 +236,36 @@ priv fn tree(mut m: Vec<f32>) {
     put_tube(mut m, math.Vec3.new(0.05, 1.9, 0.0), math.Vec3.new(0.05, 2.7, 0.0), 0.5, 1.35, 9, leaf)
     put_tube(mut m, math.Vec3.new(0.05, 2.7, 0.0), math.Vec3.new(0.1, 3.7, 0.05), 1.35, 1.15, 9, leaf)
     put_tube(mut m, math.Vec3.new(0.1, 3.7, 0.05), math.Vec3.new(0.1, 4.6, 0.05), 1.15, 0.25, 9, leaf)
+}
+
+priv fn bench(mut m: Vec<f32>) {
+    let wood = Style { r: 0.22, g: 0.13, b: 0.07 }
+    for z in [-0.7f32, 0.7] { put_box(mut m, Rect { x0: -0.22, x1: 0.22, z0: z - 0.04, z1: z + 0.04 }, 0.0, 0.42, METAL) }
+    for x in [-0.15f32, 0.0, 0.15] { put_box(mut m, Rect { x0: x - 0.06, x1: x + 0.06, z0: -0.9, z1: 0.9 }, 0.42, 0.47, wood) }
+    for y in [0.58f32, 0.76] { put_box(mut m, Rect { x0: -0.26, x1: -0.21, z0: -0.9, z1: 0.9 }, y, y + 0.12, wood) }
+}
+
+// Fittings hang on a facade: their back is at x = 0 and they project towards +X.
+
+priv fn air_unit(mut m: Vec<f32>) {
+    put_box(mut m, Rect { x0: 0.0, x1: 0.36, z0: -0.42, z1: 0.42 }, 0.0, 0.56, METAL)
+    put_tube(mut m, math.Vec3.new(0.355, 0.28, 0.12), math.Vec3.new(0.37, 0.28, 0.12), 0.22, 0.22, 12, TRIM)
+    for z in [-0.3f32, 0.3] { put_box(mut m, Rect { x0: 0.0, x1: 0.34, z0: z - 0.02, z1: z + 0.02 }, -0.06, 0.0, METAL) }
+}
+
+priv fn awning(mut m: Vec<f32>) {
+    let cloth = Style { r: 1.0, g: 1.0, b: 1.0, tint: 1.0 }
+    put_hull(mut m, Rect { x0: 0.0, x1: 1.3, z0: -1.35, z1: 1.35 }, 0.0, Rect { x0: 0.0, x1: 0.08, z0: -1.35, z1: 1.35 }, 0.62, cloth)
+    put_box(mut m, Rect { x0: 1.24, x1: 1.3, z0: -1.35, z1: 1.35 }, -0.2, 0.0, cloth)
+}
+
+priv fn water_tank(mut m: Vec<f32>) {
+    let staves = Style { r: 0.2, g: 0.14, b: 0.1, material: MAT_METAL }
+    for x in [-0.9f32, 0.9] {
+        for z in [-0.9f32, 0.9] { put_box(mut m, Rect { x0: x - 0.07, x1: x + 0.07, z0: z - 0.07, z1: z + 0.07 }, 0.0, 1.9, METAL) }
+    }
+    put_tube(mut m, math.Vec3.new(0.0, 1.8, 0.0), math.Vec3.new(0.0, 4.4, 0.0), 1.45, 1.35, 12, staves)
+    put_tube(mut m, math.Vec3.new(0.0, 4.4, 0.0), math.Vec3.new(0.0, 5.3, 0.0), 1.5, 0.05, 12, TRIM)
 }
 
 // Vehicles.

@@ -112,6 +112,20 @@ async function screenshots(origin, base) {
   check('no page errors while stepping', page.problems.length === 0, page.problems.join(' | ').slice(0, 600))
 }
 
+/** Counts what one frame submits, to prove that repeated objects are instanced. */
+async function drawCalls(origin, base) {
+  const page = await openPage(origin, `${base}/?step&seed=7`)
+  const { calls, instances } = await page.run(`(() => {
+    const gl = game.gl, arrays = gl.drawArrays.bind(gl), instanced = gl.drawArraysInstanced.bind(gl)
+    const total = { calls: 0, instances: 0 }
+    gl.drawArrays = (...a) => { total.calls++; arrays(...a) }
+    gl.drawArraysInstanced = (...a) => { total.calls++; total.instances += a[3]; instanced(...a) }
+    game.frame(1 / 60)
+    return total
+  })()`)
+  check('repeated objects are instanced', instances > calls * 15, `${instances} objects in ${calls} draw calls`)
+}
+
 /** GPU cost of a frame; `readPixels` forces each batch to finish. */
 async function timing(origin, base) {
   const page = await openPage(origin, `${base}/?step&seed=7`)
@@ -167,7 +181,7 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`
   // Timing runs alone so the other pages do not compete for the GPU.
   await timing(browser.origin, base)
-  await Promise.all([screenshots(browser.origin, base), gameplay(browser.origin, base)])
+  await Promise.all([screenshots, drawCalls, gameplay].map((run) => run(browser.origin, base)))
 } finally {
   await browser.close()
   server.close()

@@ -8,7 +8,10 @@ pub const SCENE_VERTEX: str = """
     layout(location = 1) in vec3 a_normal;
     layout(location = 2) in vec3 a_color;
     layout(location = 3) in vec2 a_surface;
-    uniform vec4 u_instance[3];
+    // Per instance: position and yaw, scale and roll, colour and seed.
+    layout(location = 4) in vec4 a_place;
+    layout(location = 5) in vec4 a_shape;
+    layout(location = 6) in vec4 a_tint;
     uniform mat4 u_view_projection;
     out vec3 v_world;
     out vec3 v_normal;
@@ -26,15 +29,15 @@ pub const SCENE_VERTEX: str = """
     }
 
     void main() {
-        vec3 scale = u_instance[1].xyz;
-        float yaw = u_instance[0].w, roll = u_instance[1].w;
+        vec3 scale = a_shape.xyz;
+        float yaw = a_place.w, roll = a_shape.w;
         v_local = a_position * scale;
         v_local_normal = a_normal;
-        v_world = turn(v_local, yaw, roll) + u_instance[0].xyz;
+        v_world = turn(v_local, yaw, roll) + a_place.xyz;
         v_normal = turn(normalize(a_normal / scale), yaw, roll);
-        v_color = a_color * mix(vec3(1.0), u_instance[2].rgb, a_surface.y);
+        v_color = a_color * mix(vec3(1.0), a_tint.rgb, a_surface.y);
         v_material = a_surface.x;
-        v_seed = u_instance[2].w;
+        v_seed = a_tint.w;
         gl_Position = u_view_projection * vec4(v_world, 1.0);
     }
     """
@@ -138,7 +141,7 @@ pub const SCENE_FRAGMENT: str = """
             color += sheen * vec3(0.30, 0.26, 0.32) + pow(max(dot(reflect(-KEY_DIR, n), view), 0.0), 40.0) * KEY_COLOR * 0.5;
         }
 
-        float fog = 1.0 - exp(-pow(distance(u_eye, v_world) * 0.0042, 1.6));
+        float fog = 1.0 - exp(-pow(distance(u_eye, v_world) * 0.0032, 1.7));
         o_color = vec4(pow(mix(color, FOG_COLOR, fog), vec3(1.0 / 2.2)), 1.0);
     }
     """

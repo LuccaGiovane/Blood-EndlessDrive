@@ -44,9 +44,10 @@ function createImports(gl, memory, hud) {
     gl_create_buffer: () => keep(gl.createBuffer()),
     gl_bind_buffer: (b) => gl.bindBuffer(gl.ARRAY_BUFFER, objects[b]),
     gl_buffer_data: (ptr, len, usage) => gl.bufferData(gl.ARRAY_BUFFER, floats(ptr, len), usage),
-    gl_attribute(location, size, stride, offset) {
+    gl_attribute(location, size, stride, offset, divisor) {
       gl.enableVertexAttribArray(location)
       gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset)
+      gl.vertexAttribDivisor(location, divisor)
     },
 
     gl_viewport: (w, h) => gl.viewport(0, 0, w, h),
@@ -54,6 +55,7 @@ function createImports(gl, memory, hud) {
     gl_enable: (c) => gl.enable(c),
     gl_disable: (c) => gl.disable(c),
     gl_draw_arrays: (mode, first, count) => gl.drawArrays(mode, first, count),
+    gl_draw_instanced: (mode, first, count, instances) => gl.drawArraysInstanced(mode, first, count, instances),
 
     hud_update: hud,
   }

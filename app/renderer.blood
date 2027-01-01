@@ -1,10 +1,11 @@
 /// Owns the GPU objects and turns a `drive.Scene` into a frame.
 namespace app
 
-/// One mesh on the GPU.
+/// One mesh on the GPU: fixed vertices plus the instances streamed in each frame.
 @derive(Copy)
 struct GpuMesh {
     array: u32
+    instances: u32
     vertex_count: i32
 }
 
@@ -12,7 +13,6 @@ struct GpuMesh {
 struct SceneProgram {
     id: u32
     view_projection: i32
-    instance: i32
     eye: i32
     travel: i32
     cars: i32
@@ -40,11 +40,15 @@ priv fn upload_mesh(data: Vec<f32>) -> GpuMesh needs { Gl } {
     Gl.bind_buffer(Gl.create_buffer())
     Gl.buffer_data(data, STATIC_DRAW)
     let stride = (drive.VERTEX_FLOATS * 4).to_i32()
-    Gl.attribute(0, 3, stride, 0)
-    Gl.attribute(1, 3, stride, 12)
-    Gl.attribute(2, 3, stride, 24)
-    Gl.attribute(3, 2, stride, 36)
-    GpuMesh { array, vertex_count: (data.len() / drive.VERTEX_FLOATS).to_i32() }
+    Gl.attribute(0, 3, stride, 0, 0)
+    Gl.attribute(1, 3, stride, 12, 0)
+    Gl.attribute(2, 3, stride, 24, 0)
+    Gl.attribute(3, 2, stride, 36, 0)
+    let instances = Gl.create_buffer()
+    Gl.bind_buffer(instances)
+    let instance_stride = (drive.INSTANCE_FLOATS * 4).to_i32()
+    for i in 0..3u32 { Gl.attribute(4 + i, 4, instance_stride, i.to_i32() * 16, 1) }
+    GpuMesh { array, instances, vertex_count: (data.len() / drive.VERTEX_FLOATS).to_i32() }
 }
 
 pub fn Renderer.new() -> Renderer needs { Gl } {
@@ -57,7 +61,6 @@ pub fn Renderer.new() -> Renderer needs { Gl } {
         scene: SceneProgram {
             id: scene
             view_projection: Gl.uniform(scene, "u_view_projection")
-            instance: Gl.uniform(scene, "u_instance")
             eye: Gl.uniform(scene, "u_eye")
             travel: Gl.uniform(scene, "u_travel")
             cars: Gl.uniform(scene, "u_cars")
@@ -116,14 +119,12 @@ priv fn Renderer.draw_scene(r: Renderer, scene: drive.Scene, f: Frame) needs { G
     Gl.set4fv(r.scene.cars, scene.footprints)
     Gl.set1i(r.scene.car_count, (scene.footprints.len() / 4).to_i32())
     for kind in drive.MeshKind.ALL {
-        let mesh = r.meshes[kind.slot()]
         let batch = scene.batch(kind)
+        if batch.len() == 0 { continue }
+        let mesh = r.meshes[kind.slot()]
         Gl.bind_vertex_array(mesh.array)
-        let at: u64 = 0
-        while at < batch.len() {
-            Gl.set4fv(r.scene.instance, batch[at..at + drive.INSTANCE_FLOATS])
-            Gl.draw_arrays(TRIANGLES, 0, mesh.vertex_count)
-            at += drive.INSTANCE_FLOATS
-        }
+        Gl.bind_buffer(mesh.instances)
+        Gl.buffer_data(batch[..], STREAM_DRAW)
+        Gl.draw_instanced(TRIANGLES, 0, mesh.vertex_count, (batch.len() / drive.INSTANCE_FLOATS).to_i32())
     }
 }

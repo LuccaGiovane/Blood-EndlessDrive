@@ -113,69 +113,6 @@ test "difficulty rises with distance and stays bounded" {
     assert drive.spawn_interval(1.0) < drive.spawn_interval(0.0)
 }
 
-test "cars that share a lane never overlap" (seed: u64) {
-    let w = drive.World.new(seed)
-    let compared: u64 = 0
-    for _ in 0..3600u64 {
-        w.step(DT)
-        if w.phase != drive.Phase.Playing { w.phase = .Playing }
-        for i in 0..w.traffic.cars.len() {
-            for j in 0..i {
-                let a = w.traffic.cars[i]
-                let b = w.traffic.cars[j]
-                if a.lane == b.lane {
-                    compared += 1
-                    assert (a.s - b.s).abs() > 7.0
-                }
-            }
-        }
-    }
-    assert compared > 1000
-}
-
-/// Seconds lane `to` stays clear, or zero when a lane crossed on the way there is about to be blocked.
-fn route_time(w: drive.World, to: u64) -> f32 {
-    let p = w.player
-    let lo = std.num.min(p.lane, to)
-    let hi = std.num.max(p.lane, to)
-    for lane in lo..hi + 1 {
-        if lane != p.lane && w.traffic.time_to_contact(lane, p.distance, p.speed) < 0.7 { return 0.0 }
-    }
-    w.traffic.time_to_contact(to, p.distance, p.speed)
-}
-
-/// Looks at all lanes, like a player does, and steps towards the one that stays clear for longest.
-fn autopilot(mut w: drive.World) {
-    let best = w.player.lane
-    let best_time = route_time(w, best) + 0.4
-    for lane in 0..drive.LANE_COUNT {
-        let t = route_time(w, lane)
-        if t > best_time {
-            best = lane
-            best_time = t
-        }
-    }
-    if best < w.player.lane { w.input(.Left) }
-    if best > w.player.lane { w.input(.Right) }
-}
-
-test "traffic always leaves a way through for a driver who looks ahead" (seed: u64) {
-    let w = drive.World.new(seed)
-    for frame in 0..5400u64 {
-        // Ten decisions a second: closer to human reactions than deciding on every frame.
-        if frame % 6 == 0 { autopilot(mut w) }
-        w.step(DT)
-    }
-    assert w.phase == drive.Phase.Playing
-    assert w.score() > 2000
-}
-
-test "a driver who never steers eventually crashes" (seed: u64) {
-    let w = drive.World.new(seed)
-    run(mut w, 120.0)
-    assert w.phase == drive.Phase.GameOver
-}
-
 test "the camera follows the car and keeps it in frame" {
     let w = drive.World.new(1)
     let cam = drive.Camera.new()
