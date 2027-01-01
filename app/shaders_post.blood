@@ -63,13 +63,23 @@ const BLOOM_UP: str = """
 
 const COMPOSITE: str = """
     uniform sampler2D u_bloom;
+    uniform highp sampler3D u_grade;
 
     // ACES filmic curve (Narkowicz fit): rolls highlights off instead of clipping them.
     vec3 filmic(vec3 x) { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 
     void main() {
         vec3 color = texture(u_source, v_uv).rgb + texture(u_bloom, v_uv).rgb * 0.26;
-        o_color = vec4(pow(filmic(color), vec3(1.0 / 2.2)), 1.0);
+        // The corners fall off as through a lens, which keeps the eye on the road.
+        vec2 corner = v_uv - 0.5;
+        color *= 1.0 - 0.55 * smoothstep(0.12, 0.6, dot(corner, corner));
+        vec3 shown = pow(filmic(color), vec3(1.0 / 2.2));
+        // Entries sit at texel centres, so the lookup spans from the first centre to the last.
+        float entries = float(textureSize(u_grade, 0).x);
+        shown = texture(u_grade, (shown * (entries - 1.0) + 0.5) / entries).rgb;
+        // Noise below one display step hides banding in the night sky and the fog.
+        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        o_color = vec4(shown + (noise - 0.5) / 255.0, 1.0);
     }
     """
 

@@ -34,6 +34,9 @@ const ALBEDO_UNIT: u32 = 0
 const SURFACE_UNIT: u32 = 1
 const MIRROR_UNIT: u32 = 2
 const BLOOM_UNIT: u32 = 4
+const GRADE_UNIT: u32 = 6
+/// Entries per axis of the grading cube; the grade is smooth, so blending between them is exact enough.
+const GRADE_SIZE: u64 = 32
 
 pub struct Renderer {
     priv meshes: Vec<GpuMesh>
@@ -84,10 +87,17 @@ priv fn upload_materials() needs { Gl } {
     upload_layers(SURFACE_UNIT, maps.surface, layers.len())
 }
 
+priv fn upload_grade() needs { Gl } {
+    Gl.bind_texture(GRADE_UNIT, TEXTURE_3D, Gl.create_texture())
+    Gl.texture_layers(TEXTURE_3D, GRADE_SIZE.to_i32(), GRADE_SIZE.to_i32(), drive.build_grade(GRADE_SIZE))
+    Gl.texture_parameter(TEXTURE_3D, TEXTURE_MIN_FILTER, LINEAR)
+}
+
 pub fn Renderer.new() -> Renderer needs { Gl } {
     let meshes: Vec<GpuMesh> = []
     for kind in drive.MeshKind.ALL { meshes.push(upload_mesh(drive.build_mesh(kind))) }
     upload_materials()
+    upload_grade()
     let scene = Gl.program(SCENE_VERTEX, scene_fragment())
     Gl.use_program(scene)
     Gl.set1i(Gl.uniform(scene, "u_albedo"), ALBEDO_UNIT.to_i32())
@@ -98,6 +108,7 @@ pub fn Renderer.new() -> Renderer needs { Gl } {
     Gl.use_program(composite)
     Gl.set1i(Gl.uniform(composite, "u_source"), SOURCE_UNIT.to_i32())
     Gl.set1i(Gl.uniform(composite, "u_bloom"), BLOOM_UNIT.to_i32())
+    Gl.set1i(Gl.uniform(composite, "u_grade"), GRADE_UNIT.to_i32())
     Renderer {
         meshes
         scene: SceneProgram {

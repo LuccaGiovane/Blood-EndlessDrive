@@ -1,0 +1,48 @@
+/// The film look, applied to finished pixels: cool shadows, warm highlights, more contrast, and
+/// saturation that lifts muted colours without letting neon and brake lights turn garish. Baked into
+/// a colour cube, so its cost on the GPU is one texture read however elaborate it gets.
+namespace drive
+
+const CONTRAST: f32 = 0.34
+/// Gives back in the darks what the contrast curve takes, so unlit cars stay visible.
+const SHADOW_LIFT: f32 = 0.034
+const MUTED_SATURATION: f32 = 1.2
+const VIVID_SATURATION: f32 = 0.92
+
+priv fn tone_curve(x: f32) -> f32 {
+    let bent = std.f32.lerp(x, x * x * (3.0 - 2.0 * x), CONTRAST)
+    let dark = 1.0 - x
+    bent + SHADOW_LIFT * dark * dark * dark * dark
+}
+
+/// Grades one display-encoded colour with channels in 0..1.
+pub fn grade(color: math.Vec3) -> math.Vec3 {
+    let r = tone_curve(color.x)
+    let g = tone_curve(color.y)
+    let b = tone_curve(color.z)
+    let luma = r * 0.2126 + g * 0.7152 + b * 0.0722
+    let chroma = std.f32.max(r, std.f32.max(g, b)) - std.f32.min(r, std.f32.min(g, b))
+    let saturation = std.f32.lerp(MUTED_SATURATION, VIVID_SATURATION, std.f32.smoothstep(0.2, 0.7, chroma))
+    let cool = (1.0 - luma) * (1.0 - luma)
+    let warm = luma * luma
+    math.Vec3.new(
+        std.f32.clamp((luma + (r - luma) * saturation) * (1.0 + 0.03 * warm) - 0.010 * cool, 0.0, 1.0),
+        std.f32.clamp((luma + (g - luma) * saturation) + 0.002 * cool, 0.0, 1.0),
+        std.f32.clamp((luma + (b - luma) * saturation) * (1.0 - 0.09 * warm) + 0.020 * cool, 0.0, 1.0),
+    )
+}
+
+/// RGBA8 cube of `size` entries per axis: red varies fastest, then green, then blue.
+pub fn build_grade(size: u64) -> Vec<u8> {
+    let table = Vec.with_capacity<u8>(size * size * size * 4)
+    let last = (size - 1).to_f32()
+    for b in 0..size {
+        for g in 0..size {
+            for r in 0..size {
+                let c = grade(math.Vec3.new(r.to_f32() / last, g.to_f32() / last, b.to_f32() / last))
+                for v in [c.x, c.y, c.z, 1.0] { table.push(to_byte(v)) }
+            }
+        }
+    }
+    table
+}

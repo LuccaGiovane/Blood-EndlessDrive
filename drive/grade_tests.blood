@@ -1,0 +1,59 @@
+/// Colour grade: a cinematic look that never costs the player visibility.
+namespace drive.grade_tests
+
+priv fn luma(c: math.Vec3) -> f32 { c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722 }
+
+priv fn spread(c: math.Vec3) -> f32 {
+    std.f32.max(c.x, std.f32.max(c.y, c.z)) - std.f32.min(c.x, std.f32.min(c.y, c.z))
+}
+
+priv fn grey(v: f32) -> math.Vec3 { drive.grade(math.Vec3.new(v, v, v)) }
+
+test "greys keep their order in every channel" {
+    let previous = grey(0.0)
+    for i in 1..65u64 {
+        let next = grey(i.to_f32() / 64.0)
+        assert next.x >= previous.x
+        assert next.y >= previous.y
+        assert next.z >= previous.z
+        previous = next
+    }
+}
+
+test "midtones gain contrast while the ends stay put" {
+    assert luma(grey(0.6)) - luma(grey(0.4)) > 0.21
+    assert luma(grey(0.0)) < 0.04
+    assert luma(grey(1.0)) > 0.95
+}
+
+test "dark obstacles stay as visible as before the grade" {
+    for i in 2..12u64 {
+        let v = i.to_f32() / 100.0
+        assert luma(grey(v)) >= v * 0.95
+    }
+}
+
+test "shadows are cool and highlights warm" {
+    let shadow = grey(0.15)
+    let highlight = grey(0.85)
+    assert shadow.z > shadow.x + 0.01
+    assert highlight.x > highlight.z + 0.03
+}
+
+test "muted colours gain saturation and vivid ones do not" {
+    let muted = math.Vec3.new(0.55, 0.45, 0.45)
+    let vivid = math.Vec3.new(0.95, 0.1, 0.1)
+    assert spread(drive.grade(muted)) > spread(muted) * 1.05
+    assert spread(drive.grade(vivid)) <= spread(vivid)
+}
+
+test "the table stores the grade with red varying fastest" {
+    let size: u64 = 8
+    let table = drive.build_grade(size)
+    assert table.len() == size * size * size * 4
+    let expected = drive.grade(math.Vec3.new(1.0, 2.0 / 7.0, 5.0 / 7.0))
+    let at = (5 * size * size + 2 * size + 7) * 4
+    assert (table[at].to_f32() / 255.0 - expected.x).abs() < 0.003
+    assert (table[at + 1].to_f32() / 255.0 - expected.y).abs() < 0.003
+    assert (table[at + 2].to_f32() / 255.0 - expected.z).abs() < 0.003
+}

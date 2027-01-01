@@ -199,7 +199,8 @@ priv fn asphalt(u: f32, v: f32) -> Texel {
     }
 }
 
-priv fn to_byte(x: f32) -> u8 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+/// Packs 0..1 into a byte.
+pub fn to_byte(x: f32) -> u8 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
 
 /// Bakes `layers` at `size` by `size` pixels.
 pub fn build_textures(layers: [TextureLayer], size: u64) -> TextureMaps {
