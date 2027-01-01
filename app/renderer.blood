@@ -1,0 +1,129 @@
+/// Owns the GPU objects and turns a `drive.Scene` into a frame.
+namespace app
+
+/// One mesh on the GPU.
+@derive(Copy)
+struct GpuMesh {
+    array: u32
+    vertex_count: i32
+}
+
+@derive(Copy)
+struct SceneProgram {
+    id: u32
+    view_projection: i32
+    instance: i32
+    eye: i32
+    travel: i32
+    cars: i32
+    car_count: i32
+}
+
+@derive(Copy)
+struct SkyProgram {
+    id: u32
+    inverse_view_projection: i32
+    eye: i32
+}
+
+pub struct Renderer {
+    priv meshes: Vec<GpuMesh>
+    priv scene: SceneProgram
+    priv sky: SkyProgram
+    /// Attribute-less vertex array for full-screen passes.
+    priv screen: u32
+}
+
+priv fn upload_mesh(data: Vec<f32>) -> GpuMesh needs { Gl } {
+    let array = Gl.create_vertex_array()
+    Gl.bind_vertex_array(array)
+    Gl.bind_buffer(Gl.create_buffer())
+    Gl.buffer_data(data, STATIC_DRAW)
+    let stride = (drive.VERTEX_FLOATS * 4).to_i32()
+    Gl.attribute(0, 3, stride, 0)
+    Gl.attribute(1, 3, stride, 12)
+    Gl.attribute(2, 3, stride, 24)
+    Gl.attribute(3, 2, stride, 36)
+    GpuMesh { array, vertex_count: (data.len() / drive.VERTEX_FLOATS).to_i32() }
+}
+
+pub fn Renderer.new() -> Renderer needs { Gl } {
+    let meshes: Vec<GpuMesh> = []
+    for kind in drive.MeshKind.ALL { meshes.push(upload_mesh(drive.build_mesh(kind))) }
+    let scene = Gl.program(SCENE_VERTEX, SCENE_FRAGMENT)
+    let sky = Gl.program(SCREEN_VERTEX, SKY_FRAGMENT)
+    Renderer {
+        meshes
+        scene: SceneProgram {
+            id: scene
+            view_projection: Gl.uniform(scene, "u_view_projection")
+            instance: Gl.uniform(scene, "u_instance")
+            eye: Gl.uniform(scene, "u_eye")
+            travel: Gl.uniform(scene, "u_travel")
+            cars: Gl.uniform(scene, "u_cars")
+            car_count: Gl.uniform(scene, "u_car_count")
+        }
+        sky: SkyProgram {
+            id: sky
+            inverse_view_projection: Gl.uniform(sky, "u_inverse_view_projection")
+            eye: Gl.uniform(sky, "u_eye")
+        }
+        screen: Gl.create_vertex_array()
+    }
+}
+
+/// Column-major floats, as `uniformMatrix4fv` expects.
+pub fn columns(m: math.Mat4) -> [f32; 16] {
+    [
+        m.x_axis.x, m.x_axis.y, m.x_axis.z, m.x_axis.w, m.y_axis.x, m.y_axis.y, m.y_axis.z, m.y_axis.w,
+        m.z_axis.x, m.z_axis.y, m.z_axis.z, m.z_axis.w, m.w_axis.x, m.w_axis.y, m.w_axis.z, m.w_axis.w,
+    ]
+}
+
+/// What a frame needs to know about the viewer.
+pub struct Frame {
+    pub width: i32
+    pub height: i32
+    pub view_projection: math.Mat4
+    pub eye: math.Vec3
+    /// Distance driven, wrapped to the street's 192 m pattern so shaders keep full precision.
+    pub travel: f32
+}
+
+pub fn Renderer.draw(r: Renderer, scene: drive.Scene, f: Frame) needs { Gl } {
+    Gl.viewport(f.width, f.height)
+    Gl.clear(COLOR_BIT | DEPTH_BIT)
+    r.draw_sky(f)
+    r.draw_scene(scene, f)
+}
+
+priv fn Renderer.draw_sky(r: Renderer, f: Frame) needs { Gl } {
+    Gl.disable(DEPTH_TEST)
+    Gl.use_program(r.sky.id)
+    Gl.set_matrix(r.sky.inverse_view_projection, columns(f.view_projection.try_inverse() ?? math.Mat4.IDENTITY))
+    Gl.set3f(r.sky.eye, f.eye.x, f.eye.y, f.eye.z)
+    Gl.bind_vertex_array(r.screen)
+    Gl.draw_arrays(TRIANGLES, 0, 3)
+    Gl.enable(DEPTH_TEST)
+}
+
+priv fn Renderer.draw_scene(r: Renderer, scene: drive.Scene, f: Frame) needs { Gl } {
+    Gl.enable(CULL_FACE)
+    Gl.use_program(r.scene.id)
+    Gl.set_matrix(r.scene.view_projection, columns(f.view_projection))
+    Gl.set3f(r.scene.eye, f.eye.x, f.eye.y, f.eye.z)
+    Gl.set1f(r.scene.travel, f.travel)
+    Gl.set4fv(r.scene.cars, scene.footprints)
+    Gl.set1i(r.scene.car_count, (scene.footprints.len() / 4).to_i32())
+    for kind in drive.MeshKind.ALL {
+        let mesh = r.meshes[kind.slot()]
+        let batch = scene.batch(kind)
+        Gl.bind_vertex_array(mesh.array)
+        let at: u64 = 0
+        while at < batch.len() {
+            Gl.set4fv(r.scene.instance, batch[at..at + drive.INSTANCE_FLOATS])
+            Gl.draw_arrays(TRIANGLES, 0, mesh.vertex_count)
+            at += drive.INSTANCE_FLOATS
+        }
+    }
+}

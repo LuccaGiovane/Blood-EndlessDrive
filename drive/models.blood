@@ -1,0 +1,315 @@
+/// The model catalogue. Vehicles face -Z, street furniture faces the oncoming player (+Z) and arms
+/// reach towards +X, so the right-hand side of the street reuses the same model turned around.
+namespace drive
+
+@derive(Copy, Eq)
+@repr(u8)
+pub enum MeshKind {
+    Ground
+    Sidewalk
+    CrossStreet
+    Block
+    Tower
+    LampPost
+    SpeedSign
+    StreetSign
+    TrafficLight
+    Hydrant
+    Bin
+    Tree
+    PlayerCar
+    Sedan
+    Taxi
+    Van
+    Truck
+}
+
+pub const MeshKind.COUNT: u64 = 17
+
+pub const MeshKind.ALL: [MeshKind; 17] = [
+    .Ground, .Sidewalk, .CrossStreet, .Block, .Tower, .LampPost, .SpeedSign, .StreetSign, .TrafficLight,
+    .Hydrant, .Bin, .Tree, .PlayerCar, .Sedan, .Taxi, .Van, .Truck,
+]
+
+/// Position of a kind in `ALL`, which is also its batch and vertex-array slot.
+pub fn MeshKind.slot(k: MeshKind) -> u64 {
+    for i in 0..MeshKind.COUNT {
+        if MeshKind.ALL[i] == k { return i }
+    }
+    0
+}
+
+pub fn car_mesh(kind: CarKind) -> MeshKind {
+    match kind {
+        .Sedan => .Sedan,
+        .Taxi => .Taxi,
+        .Van => .Van,
+        .Truck => .Truck,
+    }
+}
+
+const PAINT: Style = Style { r: 1.0, g: 1.0, b: 1.0, material: 6.0, tint: 1.0 }
+const GLASS: Style = Style { r: 0.03, g: 0.04, b: 0.06, material: 4.0 }
+const TRIM: Style = Style { r: 0.035, g: 0.035, b: 0.04 }
+const METAL: Style = Style { r: 0.3, g: 0.31, b: 0.32, material: 5.0 }
+const HEADLIGHT: Style = Style { r: 1.0, g: 0.95, b: 0.82 }
+const TAILLIGHT: Style = Style { r: 0.9, g: 0.04, b: 0.03 }
+const PLATE: Style = Style { r: 0.75, g: 0.76, b: 0.72 }
+
+/// Dimensions shared by every four-wheeled body.
+const WHEEL_RADIUS: f32 = 0.34
+
+pub fn build_mesh(kind: MeshKind) -> Vec<f32> {
+    let m: Vec<f32> = []
+    match kind {
+        .Ground => ground(mut m),
+        .Sidewalk => sidewalk(mut m),
+        .CrossStreet => cross_street(mut m),
+        .Block => block(mut m),
+        .Tower => tower(mut m),
+        .LampPost => lamp_post(mut m),
+        .SpeedSign => speed_sign(mut m),
+        .StreetSign => street_sign(mut m),
+        .TrafficLight => traffic_light(mut m),
+        .Hydrant => hydrant(mut m),
+        .Bin => bin(mut m),
+        .Tree => tree(mut m),
+        .PlayerCar => player_car(mut m),
+        .Sedan => sedan(mut m),
+        .Taxi => {
+            sedan(mut m)
+            put_hull(mut m, sym(0.32, 0.2, 0.44), 1.41, sym(0.26, 0.24, 0.4), 1.6, Style { r: 0.95, g: 0.9, b: 0.7 })
+        },
+        .Van => van(mut m),
+        .Truck => truck(mut m),
+    }
+    m
+}
+
+// Street surfaces. The strips are long enough to pass under the camera and reach the fog.
+
+priv fn ground(mut m: Vec<f32>) {
+    let road = Style { r: 0.055, g: 0.057, b: 0.062, material: MAT_ROAD }
+    let soil = Style { r: 0.05, g: 0.052, b: 0.055 }
+    let w = ROAD_HALF_WIDTH
+    put_quad(mut m, math.Vec3.new(-w, 0.0, 40.0), math.Vec3.new(w, 0.0, 40.0), math.Vec3.new(w, 0.0, -640.0), math.Vec3.new(-w, 0.0, -640.0), road)
+    for side in [-1.0f32, 1.0] {
+        let near = side * w
+        let far = side * 260.0
+        let (x0, x1) = if side < 0.0 { (far, near) } else { (near, far) }
+        put_quad(mut m, math.Vec3.new(x0, -0.04, 40.0), math.Vec3.new(x1, -0.04, 40.0), math.Vec3.new(x1, -0.04, -640.0), math.Vec3.new(x0, -0.04, -640.0), soil)
+    }
+}
+
+priv fn sidewalk(mut m: Vec<f32>) {
+    let paving = Style { r: 0.3, g: 0.3, b: 0.31, material: MAT_PAVING }
+    let kerb = grey(0.42)
+    put_box(mut m, Rect { x0: -12.4, x1: -7.72, z0: -12.0, z1: 12.0 }, -0.05, 0.16, paving)
+    put_box(mut m, Rect { x0: -7.72, x1: -7.5, z0: -12.0, z1: 12.0 }, -0.05, 0.17, kerb)
+}
+
+priv fn cross_street(mut m: Vec<f32>) {
+    let road = Style { r: 0.055, g: 0.057, b: 0.062, material: MAT_ROAD }
+    put_quad(mut m, math.Vec3.new(-120.0, 0.0, 12.0), math.Vec3.new(-7.5, 0.0, 12.0), math.Vec3.new(-7.5, 0.0, -12.0), math.Vec3.new(-120.0, 0.0, -12.0), road)
+    put_quad(mut m, math.Vec3.new(7.5, 0.0, 12.0), math.Vec3.new(120.0, 0.0, 12.0), math.Vec3.new(120.0, 0.0, -12.0), math.Vec3.new(7.5, 0.0, -12.0), road)
+}
+
+// Buildings are unit-sized and stretched per instance; the shader lays windows out in metres.
+
+const WALL: Style = Style { r: 1.0, g: 1.0, b: 1.0, material: 2.0, tint: 1.0 }
+const ROOF: Style = Style { r: 0.09, g: 0.09, b: 0.1 }
+const LEDGE: Style = Style { r: 0.5, g: 0.5, b: 0.5, tint: 0.6 }
+
+priv fn block(mut m: Vec<f32>) {
+    put_box(mut m, sym(0.5, -0.5, 0.5), 0.0, 0.97, WALL)
+    put_box(mut m, sym(0.52, -0.52, 0.52), 0.97, 1.0, LEDGE)
+    put_box(mut m, Rect { x0: -0.3, x1: -0.05, z0: -0.25, z1: 0.0 }, 1.0, 1.08, ROOF)
+    put_box(mut m, Rect { x0: 0.1, x1: 0.3, z0: 0.1, z1: 0.35 }, 1.0, 1.05, METAL)
+}
+
+priv fn tower(mut m: Vec<f32>) {
+    put_box(mut m, sym(0.5, -0.5, 0.5), 0.0, 0.45, WALL)
+    put_box(mut m, sym(0.515, -0.515, 0.515), 0.45, 0.462, LEDGE)
+    put_box(mut m, sym(0.357, -0.357, 0.357), 0.462, 0.82, WALL)
+    put_box(mut m, sym(0.37, -0.37, 0.37), 0.82, 0.83, LEDGE)
+    put_box(mut m, sym(0.214, -0.214, 0.214), 0.83, 0.97, WALL)
+    put_box(mut m, sym(0.225, -0.225, 0.225), 0.97, 0.98, LEDGE)
+    put_tube(mut m, math.Vec3.new(0.0, 0.98, 0.0), math.Vec3.new(0.0, 1.14, 0.0), 0.014, 0.004, 6, METAL)
+}
+
+// Street furniture.
+
+priv fn lamp_post(mut m: Vec<f32>) {
+    put_tube(mut m, math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.0, 0.7, 0.0), 0.17, 0.13, 8, METAL)
+    put_tube(mut m, math.Vec3.new(0.0, 0.7, 0.0), math.Vec3.new(0.0, 7.6, 0.0), 0.085, 0.06, 8, METAL)
+    put_tube(mut m, math.Vec3.new(0.0, 7.5, 0.0), math.Vec3.new(1.0, 8.05, 0.0), 0.055, 0.05, 6, METAL)
+    put_tube(mut m, math.Vec3.new(0.95, 8.04, 0.0), math.Vec3.new(2.1, 8.1, 0.0), 0.05, 0.045, 6, METAL)
+    put_hull(mut m, Rect { x0: 1.75, x1: 2.75, z0: -0.17, z1: 0.17 }, 8.0, Rect { x0: 1.85, x1: 2.6, z0: -0.1, z1: 0.1 }, 8.18, METAL)
+    put_box(mut m, Rect { x0: 1.85, x1: 2.65, z0: -0.13, z1: 0.13 }, 7.94, 7.999, Style { r: 1.0, g: 0.86, b: 0.6 })
+}
+
+priv fn sign_pole(mut m: Vec<f32>, height: f32) {
+    put_tube(mut m, math.Vec3.ZERO, math.Vec3.new(0.0, height, 0.0), 0.045, 0.045, 6, METAL)
+}
+
+priv fn speed_sign(mut m: Vec<f32>) {
+    sign_pole(mut m, 3.0)
+    let y: f32 = 2.75
+    put_tube(mut m, math.Vec3.new(0.0, y, 0.04), math.Vec3.new(0.0, y, 0.07), 0.44, 0.44, 20, Style { r: 0.75, g: 0.04, b: 0.04 })
+    put_tube(mut m, math.Vec3.new(0.0, y, 0.07), math.Vec3.new(0.0, y, 0.08), 0.34, 0.34, 20, Style { r: 0.85, g: 0.85, b: 0.83 })
+    // "80" drawn with bars: two stacked squares for the eight, one tall ring for the zero.
+    let ink = grey(0.02)
+    for bar in [
+        Rect { x0: -0.2, x1: -0.16, z0: -0.17, z1: 0.17 }, Rect { x0: -0.05, x1: -0.01, z0: -0.17, z1: 0.17 },
+        Rect { x0: -0.16, x1: -0.05, z0: -0.17, z1: -0.13 }, Rect { x0: -0.16, x1: -0.05, z0: -0.02, z1: 0.02 },
+        Rect { x0: -0.16, x1: -0.05, z0: 0.13, z1: 0.17 }, Rect { x0: 0.05, x1: 0.09, z0: -0.17, z1: 0.17 },
+        Rect { x0: 0.17, x1: 0.21, z0: -0.17, z1: 0.17 }, Rect { x0: 0.09, x1: 0.17, z0: -0.17, z1: -0.13 },
+        Rect { x0: 0.09, x1: 0.17, z0: 0.13, z1: 0.17 },
+    ] {
+        // The rectangle's z range is read as height on the sign face.
+        put_box(mut m, Rect { x0: bar.x0, x1: bar.x1, z0: 0.08, z1: 0.088 }, y + bar.z0, y + bar.z1, ink)
+    }
+}
+
+priv fn street_sign(mut m: Vec<f32>) {
+    sign_pole(mut m, 3.5)
+    let green = Style { r: 0.02, g: 0.26, b: 0.12 }
+    let white = grey(0.8)
+    put_box(mut m, Rect { x0: -0.95, x1: 0.95, z0: 0.05, z1: 0.08 }, 2.6, 3.45, white)
+    put_box(mut m, Rect { x0: -0.9, x1: 0.9, z0: 0.08, z1: 0.09 }, 2.65, 3.4, green)
+    for row in 0..2u64 {
+        let y = 3.16 - row.to_f32() * 0.28
+        put_box(mut m, Rect { x0: -0.45, x1: 0.7 - row.to_f32() * 0.35, z0: 0.09, z1: 0.095 }, y - 0.05, y + 0.05, white)
+    }
+    put_box(mut m, Rect { x0: -0.74, x1: -0.68, z0: 0.09, z1: 0.095 }, 2.8, 3.15, white)
+    put_hull(mut m, Rect { x0: -0.84, x1: -0.58, z0: 0.09, z1: 0.095 }, 3.12, Rect { x0: -0.715, x1: -0.705, z0: 0.09, z1: 0.095 }, 3.3, white)
+}
+
+priv fn traffic_light(mut m: Vec<f32>) {
+    put_tube(mut m, math.Vec3.ZERO, math.Vec3.new(0.0, 6.4, 0.0), 0.12, 0.09, 8, METAL)
+    put_tube(mut m, math.Vec3.new(0.0, 6.2, 0.0), math.Vec3.new(7.2, 6.3, 0.0), 0.08, 0.05, 6, METAL)
+    for x in [3.0f32, 6.8] {
+        put_box(mut m, Rect { x0: x - 0.2, x1: x + 0.2, z0: -0.14, z1: 0.14 }, 5.4, 6.6, TRIM)
+        let lamps = [Style { r: 0.14, g: 0.02, b: 0.02 }, Style { r: 0.14, g: 0.1, b: 0.01 }, Style { r: 0.1, g: 0.95, b: 0.45 }]
+        for i in 0..3u64 {
+            let y = 6.36 - i.to_f32() * 0.37
+            // Double-sided, so one model serves both directions of traffic.
+            put_tube(mut m, math.Vec3.new(x, y, -0.17), math.Vec3.new(x, y, 0.17), 0.13, 0.13, 12, lamps[i])
+        }
+    }
+}
+
+priv fn hydrant(mut m: Vec<f32>) {
+    let red = Style { r: 0.55, g: 0.06, b: 0.04, material: MAT_METAL }
+    put_tube(mut m, math.Vec3.ZERO, math.Vec3.new(0.0, 0.08, 0.0), 0.18, 0.18, 8, red)
+    put_tube(mut m, math.Vec3.new(0.0, 0.08, 0.0), math.Vec3.new(0.0, 0.6, 0.0), 0.12, 0.11, 8, red)
+    put_tube(mut m, math.Vec3.new(0.0, 0.6, 0.0), math.Vec3.new(0.0, 0.76, 0.0), 0.15, 0.04, 8, red)
+    put_tube(mut m, math.Vec3.new(-0.22, 0.45, 0.0), math.Vec3.new(0.22, 0.45, 0.0), 0.06, 0.06, 6, red)
+}
+
+priv fn bin(mut m: Vec<f32>) {
+    let shell = Style { r: 0.07, g: 0.13, b: 0.1, material: MAT_METAL }
+    put_hull(mut m, sym(0.24, -0.24, 0.24), 0.0, sym(0.3, -0.3, 0.3), 0.9, shell)
+    put_hull(mut m, sym(0.33, -0.33, 0.33), 0.9, sym(0.2, -0.2, 0.2), 1.06, TRIM)
+}
+
+priv fn tree(mut m: Vec<f32>) {
+    let bark = Style { r: 0.12, g: 0.08, b: 0.05 }
+    let leaf = Style { r: 0.06, g: 0.15, b: 0.06, tint: 0.5 }
+    put_box(mut m, sym(0.6, -0.6, 0.6), 0.0, 0.1, grey(0.18))
+    put_tube(mut m, math.Vec3.ZERO, math.Vec3.new(0.05, 2.4, 0.0), 0.13, 0.08, 7, bark)
+    put_tube(mut m, math.Vec3.new(0.05, 1.9, 0.0), math.Vec3.new(0.05, 2.7, 0.0), 0.5, 1.35, 9, leaf)
+    put_tube(mut m, math.Vec3.new(0.05, 2.7, 0.0), math.Vec3.new(0.1, 3.7, 0.05), 1.35, 1.15, 9, leaf)
+    put_tube(mut m, math.Vec3.new(0.1, 3.7, 0.05), math.Vec3.new(0.1, 4.6, 0.05), 1.15, 0.25, 9, leaf)
+}
+
+// Vehicles.
+
+priv fn wheels(mut m: Vec<f32>, track: f32, axles: [f32], radius: f32) {
+    let rubber = grey(0.02)
+    let rim = Style { r: 0.4, g: 0.4, b: 0.42, material: MAT_METAL }
+    for z in axles {
+        for side in [-1.0f32, 1.0] {
+            let inner = side * (track - 0.24)
+            let outer = side * track
+            put_tube(mut m, math.Vec3.new(inner, radius, z), math.Vec3.new(outer, radius, z), radius, radius, 16, rubber)
+            put_tube(mut m, math.Vec3.new(outer, radius, z), math.Vec3.new(outer + side * 0.012, radius, z), radius * 0.62, radius * 0.5, 10, rim)
+        }
+    }
+}
+
+/// Mirrors a small box to both sides of the car.
+priv fn pair(mut m: Vec<f32>, x0: f32, x1: f32, z0: f32, z1: f32, y0: f32, y1: f32, s: Style) {
+    put_box(mut m, Rect { x0, x1, z0, z1 }, y0, y1, s)
+    put_box(mut m, Rect { x0: -x1, x1: -x0, z0, z1 }, y0, y1, s)
+}
+
+priv fn sedan(mut m: Vec<f32>) {
+    put_hull(mut m, sym(0.8, -2.08, 2.1), 0.22, sym(0.86, -2.16, 2.16), 0.38, TRIM)
+    put_hull(mut m, sym(0.86, -2.16, 2.16), 0.38, sym(0.92, -2.2, 2.2), 0.64, PAINT)
+    put_hull(mut m, sym(0.92, -2.2, 2.2), 0.64, sym(0.84, -2.02, 2.12), 0.88, PAINT)
+    put_hull(mut m, sym(0.8, -0.95, 1.7), 0.88, sym(0.62, -0.25, 1.1), 1.34, GLASS)
+    put_hull(mut m, sym(0.64, -0.3, 1.14), 1.34, sym(0.56, -0.16, 1.0), 1.42, PAINT)
+    wheels(mut m, 0.9, [-1.38, 1.36], WHEEL_RADIUS)
+    pair(mut m, 0.5, 0.86, -2.215, -2.1, 0.58, 0.7, HEADLIGHT)
+    pair(mut m, 0.46, 0.88, 2.12, 2.215, 0.62, 0.76, TAILLIGHT)
+    put_box(mut m, sym(0.42, -2.205, -2.1), 0.42, 0.56, TRIM)
+    put_box(mut m, sym(0.26, 2.15, 2.21), 0.44, 0.56, PLATE)
+    pair(mut m, 0.86, 1.02, -0.78, -0.6, 0.9, 1.03, PAINT)
+}
+
+/// The camera looks at this one all game long, so its rear carries most of the detail.
+priv fn player_car(mut m: Vec<f32>) {
+    put_hull(mut m, sym(0.68, -2.12, 1.95), 0.17, sym(0.9, -2.2, 2.18), 0.36, TRIM)
+    put_hull(mut m, sym(0.9, -2.2, 2.18), 0.36, sym(0.96, -2.16, 2.2), 0.6, PAINT)
+    put_hull(mut m, sym(0.96, -2.16, 2.2), 0.6, sym(0.86, -1.9, 2.08), 0.84, PAINT)
+    put_hull(mut m, sym(0.78, -0.8, 1.75), 0.84, sym(0.58, -0.05, 0.85), 1.2, GLASS)
+    put_hull(mut m, sym(0.6, -0.1, 0.9), 1.2, sym(0.52, 0.0, 0.75), 1.26, PAINT)
+    wheels(mut m, 0.97, [-1.36, 1.34], 0.35)
+    pair(mut m, 0.48, 0.88, -2.19, -2.06, 0.54, 0.64, HEADLIGHT)
+    // Rear: dark panel, light bar, plate, diffuser fins, exhausts and a low wing.
+    put_box(mut m, sym(0.86, 2.14, 2.205), 0.56, 0.76, TRIM)
+    pair(mut m, 0.3, 0.84, 2.17, 2.215, 0.63, 0.7, TAILLIGHT)
+    put_box(mut m, sym(0.25, 2.16, 2.2), 0.4, 0.51, PLATE)
+    for x in [-0.45f32, -0.15, 0.15, 0.45] {
+        put_box(mut m, Rect { x0: x - 0.015, x1: x + 0.015, z0: 1.8, z1: 2.14 }, 0.2, 0.36, grey(0.08))
+    }
+    for x in [-0.64f32, 0.64] {
+        put_tube(mut m, math.Vec3.new(x, 0.29, 2.05), math.Vec3.new(x, 0.29, 2.22), 0.065, 0.07, 10, METAL)
+        put_tube(mut m, math.Vec3.new(x, 0.29, 2.215), math.Vec3.new(x, 0.29, 2.225), 0.05, 0.05, 10, grey(0.01))
+    }
+    pair(mut m, 0.6, 0.66, 1.88, 2.06, 0.82, 1.0, TRIM)
+    put_hull(mut m, sym(0.84, 1.84, 2.16), 1.0, sym(0.84, 1.88, 2.2), 1.045, PAINT)
+    pair(mut m, 0.88, 1.03, -0.62, -0.44, 0.84, 0.96, PAINT)
+}
+
+priv fn van(mut m: Vec<f32>) {
+    put_hull(mut m, sym(0.9, -2.42, 2.45), 0.24, sym(0.94, -2.48, 2.5), 0.45, TRIM)
+    put_hull(mut m, sym(0.94, -2.48, 2.5), 0.45, sym(0.98, -2.45, 2.5), 1.0, PAINT)
+    put_hull(mut m, sym(0.98, -2.45, 2.5), 1.0, sym(0.95, -1.75, 2.48), 1.18, PAINT)
+    put_hull(mut m, sym(0.94, -1.74, -0.35), 1.18, sym(0.84, -1.05, -0.35), 1.84, GLASS)
+    put_hull(mut m, sym(0.95, -0.35, 2.48), 1.18, sym(0.86, -0.35, 2.42), 1.9, PAINT)
+    put_hull(mut m, sym(0.86, -1.08, 2.42), 1.84, sym(0.76, -0.9, 2.3), 2.0, PAINT)
+    pair(mut m, 0.08, 0.7, 2.4, 2.5, 1.25, 1.72, GLASS)
+    wheels(mut m, 0.96, [-1.6, 1.55], 0.36)
+    pair(mut m, 0.55, 0.9, -2.5, -2.35, 0.66, 0.84, HEADLIGHT)
+    pair(mut m, 0.8, 0.96, 2.42, 2.53, 0.8, 1.22, TAILLIGHT)
+    put_box(mut m, sym(0.26, 2.45, 2.52), 0.56, 0.68, PLATE)
+}
+
+priv fn truck(mut m: Vec<f32>) {
+    let cargo = Style { r: 0.62, g: 0.63, b: 0.62, material: MAT_METAL }
+    put_box(mut m, sym(0.55, -3.5, 3.7), 0.5, 0.78, TRIM)
+    put_hull(mut m, sym(1.08, -3.78, -2.0), 0.45, sym(1.1, -3.75, -2.0), 1.35, PAINT)
+    put_hull(mut m, sym(1.1, -3.75, -2.0), 1.35, sym(1.0, -3.35, -2.0), 2.3, GLASS)
+    put_box(mut m, sym(1.02, -3.4, -2.0), 2.3, 2.42, PAINT)
+    put_box(mut m, sym(1.15, -1.85, 3.74), 0.82, 3.1, cargo)
+    // Door frame, hinges and latch on the cargo doors, which face the player.
+    put_box(mut m, sym(0.02, 3.74, 3.76), 0.9, 3.0, TRIM)
+    for y in [0.86f32, 3.02] { put_box(mut m, sym(1.13, 3.74, 3.77), y, y + 0.06, TRIM) }
+    pair(mut m, 0.3, 0.34, 3.74, 3.79, 1.0, 2.9, METAL)
+    wheels(mut m, 1.1, [-2.9, 1.9, 2.95], 0.46)
+    pair(mut m, 0.65, 1.02, -3.81, -3.7, 0.7, 0.92, HEADLIGHT)
+    pair(mut m, 0.72, 1.1, 3.68, 3.8, 0.6, 0.76, TAILLIGHT)
+    put_box(mut m, sym(1.0, 3.66, 3.76), 0.42, 0.54, TRIM)
+}

@@ -1,0 +1,15 @@
+/// `app`: the WebAssembly module. WebGL2 bindings, render passes and the exports the page calls.
+Package {
+    name: "app"
+    src: "."
+    entry: "app.open"
+    deps: [
+        Dep { name: "drive", source: .Path { path: "../drive" }, caps: [] },
+        Dep { name: "math", source: .Blood, caps: [] },
+    ]
+    caps: []
+    ffi: Ffi {
+        symbols: ["gl_*", "hud_*", "game_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

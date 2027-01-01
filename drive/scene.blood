@@ -1,0 +1,89 @@
+/// The draw list for one frame: a batch of instances per mesh, rebuilt from the world each frame.
+namespace drive
+
+/// Floats per instance: position 3, yaw 1, scale 3, roll 1, colour 3, seed 1.
+pub const INSTANCE_FLOATS: u64 = 12
+
+@derive(Copy)
+pub struct Instance {
+    pub x: f32
+    pub y: f32 = 0.0
+    pub z: f32
+    pub yaw: f32 = 0.0
+    pub sx: f32 = 1.0
+    pub sy: f32 = 1.0
+    pub sz: f32 = 1.0
+    pub roll: f32 = 0.0
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    /// Stable per-object random number in 0..1, for shader variation.
+    pub seed: f32 = 0.0
+}
+
+/// Most car footprints the shaders accept; the nearest ones are kept.
+pub const MAX_FOOTPRINTS: u64 = 16
+
+pub struct Scene {
+    priv batches: Vec<Vec<f32>>
+    /// x, z, half width and half length of nearby cars, player first.
+    pub footprints: Vec<f32>
+}
+
+pub fn Scene.new() -> Scene { 
+    let batches = Vec.from_fn(MeshKind.COUNT) { _ => Vec.new<f32>() }
+    Scene { batches, footprints: [] }
+ }
+
+/// The packed instances of one mesh.
+pub fn Scene.batch(s: Scene, kind: MeshKind) -> view Vec<f32> { s.batches[kind.slot()] }
+
+pub fn Scene.instance_count(s: Scene) -> u64 {
+    let total: u64 = 0
+    for b in s.batches { total += b.len() / INSTANCE_FLOATS }
+    total
+}
+
+pub fn Scene.add(mut s: Scene, kind: MeshKind, i: Instance) {
+    let slot = kind.slot()
+    for v in [i.x, i.y, i.z, i.yaw, i.sx, i.sy, i.sz, i.roll, i.r, i.g, i.b, i.seed] { s.batches[slot].push(v) }
+}
+
+pub fn Scene.build(mut s: Scene, w: World) {
+    for b in mut s.batches { b.clear() }
+    s.footprints.clear()
+    s.add(.Ground, Instance { x: 0.0, z: 0.0 })
+    s.add_city(w.player.distance)
+    let p = w.player
+    s.add_footprint(.Sedan, p.x, 0.0)
+    for c in w.traffic.cars { s.add_car(c, p.distance) }
+    s.add(.PlayerCar, Instance { x: p.x, z: 0.0, yaw: p.yaw, roll: p.roll, r: 0.75, g: 0.035, b: 0.03 })
+}
+
+priv fn Scene.add_footprint(mut s: Scene, kind: CarKind, x: f32, z: f32) {
+    // Beyond this range the shadow is thinner than a pixel.
+    if s.footprints.len() >= MAX_FOOTPRINTS * 4 || z < -120.0 { return }
+    let (width, length) = kind.size()
+    for v in [x, z, width * 0.5, length * 0.5] { s.footprints.push(v) }
+}
+
+const CAR_PAINTS: [(f32, f32, f32); 7] = [
+    (0.62, 0.63, 0.65), (0.05, 0.05, 0.06), (0.04, 0.1, 0.3), (0.5, 0.5, 0.48), (0.28, 0.03, 0.04), (0.06, 0.2, 0.16), (0.3, 0.31, 0.34),
+]
+
+priv fn Scene.add_car(mut s: Scene, c: Car, player_s: f64) {
+    let (r, g, b): (f32, f32, f32) = if c.kind == CarKind.Taxi { (0.8, 0.5, 0.03) } else { CAR_PAINTS[c.paint % CAR_PAINTS.len()] }
+    let x = lane_center(c.lane)
+    let z = (player_s - c.s).to_f32()
+    s.add_footprint(c.kind, x, z)
+    s.add(
+        car_mesh(c.kind),
+        Instance {
+            x
+            z
+            yaw: if c.speed < 0.0 { std.f32.PI } else { 0.0 }
+            r, g, b
+            seed: c.paint.to_f32() / 1024.0
+        },
+    )
+}

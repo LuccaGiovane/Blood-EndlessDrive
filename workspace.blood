@@ -1,0 +1,4 @@
+/// Two members: `drive` is pure and natively testable, `app` binds it to the browser.
+Workspace {
+    members: ["drive", "app"]
+}

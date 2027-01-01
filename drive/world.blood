@@ -1,0 +1,90 @@
+/// The whole game state and its rules: phases, input, difficulty, score.
+namespace drive
+
+/// Small fixed steps keep collision exact and behaviour independent of the display rate.
+const FIXED_DT: f32 = 0.008333334
+const MAX_FRAME: f32 = 0.1
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Playing
+    Paused
+    GameOver
+}
+
+@derive(Copy, Eq)
+pub enum Action {
+    Left
+    Right
+    TogglePause
+    Restart
+}
+
+pub struct World {
+    pub phase: Phase
+    pub player: Player
+    pub traffic: Traffic
+    /// Seconds since the crash; zero until it happens.
+    pub crash_time: f32
+    priv seed: u64
+    priv pending: f32
+}
+
+/// 0 at the start of a run, approaching 1 as the distance grows.
+pub fn difficulty(distance: f64) -> f32 { 1.0 - (-distance / 2600.0).exp().to_f32() }
+
+pub fn cruise_speed(level: f32) -> f32 { std.f32.lerp(22.0, 46.0, level) }
+
+/// Average seconds between traffic spawns.
+pub fn spawn_interval(level: f32) -> f32 { std.f32.lerp(1.25, 0.5, level) }
+
+pub fn World.new(seed: u64) -> World {
+    let player = Player.new()
+    World {
+        phase: .Playing
+        player
+        traffic: Traffic.new(seed, player.speed)
+        crash_time: 0.0
+        seed
+        pending: 0.0
+    }
+}
+
+pub fn World.score(w: World) -> u64 { w.player.distance.to_u64() }
+
+pub fn World.input(mut w: World, action: Action) {
+    match action {
+        .Left => if w.phase == Phase.Playing { w.player.steer(-1) },
+        .Right => if w.phase == Phase.Playing { w.player.steer(1) },
+        .TogglePause => {
+            if w.phase == Phase.Playing {
+                w.phase = .Paused
+            } else if w.phase == Phase.Paused {
+                w.phase = .Playing
+            }
+        },
+        .Restart => if w.phase == Phase.GameOver { w = World.new(w.seed + 1) },
+    }
+}
+
+/// Advances by one displayed frame of `dt` seconds.
+pub fn World.step(mut w: World, dt: f32) {
+    let frame = std.f32.clamp(dt, 0.0, MAX_FRAME)
+    if w.phase == Phase.GameOver { w.crash_time += frame }
+    if w.phase != Phase.Playing { return }
+    w.pending += frame
+    while w.pending >= FIXED_DT && w.phase == Phase.Playing {
+        w.pending -= FIXED_DT
+        w.tick()
+    }
+}
+
+priv fn World.tick(mut w: World) {
+    let level = difficulty(w.player.distance)
+    w.player.step(FIXED_DT, cruise_speed(level))
+    w.traffic.step(FIXED_DT, w.player.distance, w.player.speed, spawn_interval(level))
+    if w.traffic.hits(w.player.x, w.player.distance) {
+        w.phase = .GameOver
+        w.pending = 0.0
+    }
+}

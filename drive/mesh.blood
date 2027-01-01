@@ -1,0 +1,113 @@
+/// Mesh building blocks. Everything in the game is assembled from hulls and tubes as plain
+/// triangle lists, because the models are small enough that an index buffer would not pay off.
+namespace drive
+
+/// Floats per vertex: position 3, normal 3, colour 3, material 1, tint weight 1.
+pub const VERTEX_FLOATS: u64 = 11
+
+/// Surface classes the scene shader knows how to shade.
+pub const MAT_PLAIN: f32 = 0.0
+pub const MAT_ROAD: f32 = 1.0
+pub const MAT_FACADE: f32 = 2.0
+pub const MAT_PAVING: f32 = 3.0
+pub const MAT_GLASS: f32 = 4.0
+pub const MAT_METAL: f32 = 5.0
+pub const MAT_PAINT: f32 = 6.0
+
+@derive(Copy)
+pub struct Style {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub material: f32 = 0.0
+    /// How much of the instance colour multiplies into the vertex colour.
+    pub tint: f32 = 0.0
+}
+
+pub fn grey(v: f32) -> Style { Style { r: v, g: v, b: v } }
+
+/// An axis-aligned rectangle in the XZ plane.
+@derive(Copy)
+pub struct Rect {
+    pub x0: f32
+    pub x1: f32
+    pub z0: f32
+    pub z1: f32
+}
+
+/// A rectangle symmetric about the car's centre line.
+pub fn sym(half_width: f32, z0: f32, z1: f32) -> Rect { Rect { x0: -half_width, x1: half_width, z0, z1 } }
+
+priv fn put_vertex(mut m: Vec<f32>, p: math.Vec3, n: math.Vec3, s: Style) {
+    m.push(p.x)
+    m.push(p.y)
+    m.push(p.z)
+    m.push(n.x)
+    m.push(n.y)
+    m.push(n.z)
+    m.push(s.r)
+    m.push(s.g)
+    m.push(s.b)
+    m.push(s.material)
+    m.push(s.tint)
+}
+
+/// A flat quad, counter-clockwise seen from its front.
+pub fn put_quad(mut m: Vec<f32>, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, s: Style) {
+    let n = c.sub(a).cross(d.sub(b)).normalize_or_zero()
+    for p in [a, b, c, a, c, d] { put_vertex(mut m, p, n, s) }
+}
+
+/// A six-sided solid between a lower and an upper rectangle; equal rectangles make a box.
+pub fn put_hull(mut m: Vec<f32>, lower: Rect, y0: f32, upper: Rect, y1: f32, s: Style) {
+    let a = math.Vec3.new(lower.x0, y0, lower.z1)
+    let b = math.Vec3.new(lower.x1, y0, lower.z1)
+    let c = math.Vec3.new(lower.x1, y0, lower.z0)
+    let d = math.Vec3.new(lower.x0, y0, lower.z0)
+    let e = math.Vec3.new(upper.x0, y1, upper.z1)
+    let f = math.Vec3.new(upper.x1, y1, upper.z1)
+    let g = math.Vec3.new(upper.x1, y1, upper.z0)
+    let h = math.Vec3.new(upper.x0, y1, upper.z0)
+    put_quad(mut m, a, b, f, e, s)
+    put_quad(mut m, b, c, g, f, s)
+    put_quad(mut m, c, d, h, g, s)
+    put_quad(mut m, d, a, e, h, s)
+    put_quad(mut m, e, f, g, h, s)
+    put_quad(mut m, d, c, b, a, s)
+}
+
+pub fn put_box(mut m: Vec<f32>, r: Rect, y0: f32, y1: f32, s: Style) { put_hull(mut m, r, y0, r, y1, s) }
+
+/// A capped tube from `a` to `b` whose radius runs from `ra` to `rb`.
+pub fn put_tube(mut m: Vec<f32>, a: math.Vec3, b: math.Vec3, ra: f32, rb: f32, sides: u64, s: Style) {
+    let axis = b.sub(a).normalize_or_zero()
+    let helper = if axis.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }
+    let u = helper.cross(axis).normalize_or_zero()
+    let v = axis.cross(u)
+    for i in 0..sides {
+        let (s0, c0) = (std.f32.TAU * i.to_f32() / sides.to_f32()).sin_cos()
+        let (s1, c1) = (std.f32.TAU * (i + 1).to_f32() / sides.to_f32()).sin_cos()
+        let d0 = u.scale(c0).add(v.scale(s0))
+        let d1 = u.scale(c1).add(v.scale(s1))
+        let a0 = a.add(d0.scale(ra))
+        let a1 = a.add(d1.scale(ra))
+        let b0 = b.add(d0.scale(rb))
+        let b1 = b.add(d1.scale(rb))
+        // Smooth normals around the tube, tilted by the taper.
+        let slope = axis.scale((ra - rb) / std.f32.max(b.sub(a).length(), 0.0001))
+        let n0 = d0.add(slope).normalize_or_zero()
+        let n1 = d1.add(slope).normalize_or_zero()
+        if ra > 0.0 {
+            put_vertex(mut m, a0, n0, s)
+            put_vertex(mut m, a1, n1, s)
+            put_vertex(mut m, b1, n1, s)
+            for p in [a, a1, a0] { put_vertex(mut m, p, axis.neg(), s) }
+        }
+        if rb > 0.0 {
+            put_vertex(mut m, a0, n0, s)
+            put_vertex(mut m, b1, n1, s)
+            put_vertex(mut m, b0, n0, s)
+            for p in [b, b0, b1] { put_vertex(mut m, p, axis, s) }
+        }
+    }
+}

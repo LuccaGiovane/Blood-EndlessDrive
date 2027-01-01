@@ -1,0 +1,170 @@
+/// GLSL for the scene: one shader for every mesh, branching on the vertex's surface class.
+namespace app
+
+pub const SCENE_VERTEX: str = """
+    #version 300 es
+    precision highp float;
+    layout(location = 0) in vec3 a_position;
+    layout(location = 1) in vec3 a_normal;
+    layout(location = 2) in vec3 a_color;
+    layout(location = 3) in vec2 a_surface;
+    uniform vec4 u_instance[3];
+    uniform mat4 u_view_projection;
+    out vec3 v_world;
+    out vec3 v_normal;
+    out vec3 v_local;
+    out vec3 v_local_normal;
+    out vec3 v_color;
+    flat out float v_material;
+    flat out float v_seed;
+
+    vec3 turn(vec3 v, float yaw, float roll) {
+        float cr = cos(roll), sr = sin(roll);
+        v = vec3(cr * v.x - sr * v.y, sr * v.x + cr * v.y, v.z);
+        float cy = cos(yaw), sy = sin(yaw);
+        return vec3(cy * v.x + sy * v.z, v.y, -sy * v.x + cy * v.z);
+    }
+
+    void main() {
+        vec3 scale = u_instance[1].xyz;
+        float yaw = u_instance[0].w, roll = u_instance[1].w;
+        v_local = a_position * scale;
+        v_local_normal = a_normal;
+        v_world = turn(v_local, yaw, roll) + u_instance[0].xyz;
+        v_normal = turn(normalize(a_normal / scale), yaw, roll);
+        v_color = a_color * mix(vec3(1.0), u_instance[2].rgb, a_surface.y);
+        v_material = a_surface.x;
+        v_seed = u_instance[2].w;
+        gl_Position = u_view_projection * vec4(v_world, 1.0);
+    }
+    """
+
+pub const SCENE_FRAGMENT: str = """
+    #version 300 es
+    precision highp float;
+    in vec3 v_world;
+    in vec3 v_normal;
+    in vec3 v_local;
+    in vec3 v_local_normal;
+    in vec3 v_color;
+    flat in float v_material;
+    flat in float v_seed;
+    uniform vec3 u_eye;
+    uniform float u_travel;
+    uniform vec4 u_cars[16];
+    uniform int u_car_count;
+    out vec4 o_color;
+
+    const vec3 KEY_DIR = normalize(vec3(-0.45, 0.8, 0.5));
+    const vec3 KEY_COLOR = vec3(0.95, 0.72, 0.58);
+    const vec3 SKY_AMBIENT = vec3(0.34, 0.38, 0.55);
+    const vec3 GROUND_AMBIENT = vec3(0.16, 0.13, 0.13);
+    const vec3 FOG_COLOR = vec3(0.50, 0.36, 0.38);
+
+    float hash(vec2 p) {
+        uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
+        return float((q.x ^ q.y) * 1597334673u) / 4294967295.0;
+    }
+
+    // 1 inside [a, b] with edges `w` wide. Callers measure `w` on the coordinate before wrapping it,
+    // because derivatives jump where `fract` or `mod` restarts.
+    float band(float x, float a, float b, float w) {
+        return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x));
+    }
+
+    // Lane paint, in world metres. `along` repeats every 192 m block, whose first 24 m are a junction.
+    float road_paint(vec3 p) {
+        if (abs(p.x) > 7.5) return 0.0;
+        float wx = fwidth(p.x) + 1e-4, wz = fwidth(p.z) + 1e-4;
+        float along = mod(u_travel - p.z, 192.0);
+        float stripes = band(mod(p.x + 7.5, 1.25), 0.3, 0.95, wx);
+        float walk = (band(along, 25.0, 28.0, wz) + band(along, 188.0, 191.0, wz)) * stripes;
+        float stop = band(along, 185.9, 186.4, wz) * step(0.0, p.x) + band(along, 29.6, 30.1, wz) * step(p.x, 0.0);
+        float clear_run = step(30.1, along) * step(along, 185.9);
+        float dashes = band(mod(along, 8.0), 0.5, 3.7, wz) * band(abs(p.x), 3.44, 3.56, wx);
+        float edge = band(abs(p.x), 7.02, 7.14, wx);
+        float centre = band(abs(p.x), 0.09, 0.2, wx);
+        return clamp(walk + stop + clear_run * (centre + dashes + edge), 0.0, 1.0);
+    }
+
+    // Darkening under cars, as if they blocked the sky: `u_cars` holds x, z, half width, half length.
+    float contact_shadow(vec3 p) {
+        float light = 1.0;
+        for (int i = 0; i < u_car_count; i++) {
+            vec2 d = abs(p.xz - u_cars[i].xy) - u_cars[i].zw;
+            float outside = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+            light = min(light, smoothstep(-0.35, 0.75, outside));
+        }
+        return mix(0.12, 1.0, light);
+    }
+
+    // Windows on a 3 m by 3.4 m grid. Returns the glass mask; `cell` identifies the window.
+    float window_mask(vec2 wall, out vec2 cell) {
+        vec2 grid = vec2(wall.x / 3.0 + 0.5, wall.y / 3.4);
+        vec2 w = fwidth(grid) + 1e-4;
+        cell = floor(grid);
+        vec2 f = fract(grid);
+        float upper = band(f.x, 0.2, 0.8, w.x) * band(f.y, 0.24, 0.82, w.y);
+        float shop = band(f.x, 0.06, 0.94, w.x) * band(f.y, 0.1, 0.84, w.y);
+        return cell.y < 0.5 ? shop : upper;
+    }
+
+    void main() {
+        vec3 n = normalize(v_normal);
+        vec3 albedo = v_color;
+        int material = int(v_material + 0.5);
+
+        if (material == 1) {
+            albedo = mix(albedo, vec3(0.62, 0.6, 0.52), road_paint(v_world));
+        } else if (material == 2) {
+            vec2 wall = vec2(abs(v_local_normal.x) > 0.5 ? v_local.z : v_local.x, v_local.y);
+            vec2 cell;
+            float glass = window_mask(wall, cell) * step(abs(v_local_normal.y), 0.5);
+            float lit = step(0.62, hash(cell + floor(v_seed * 977.0) + v_local_normal.xz * 31.0));
+            albedo = mix(albedo, mix(vec3(0.05, 0.06, 0.09), vec3(0.95, 0.72, 0.38), lit), glass);
+        } else if (material == 3) {
+            vec2 slab = vec2(v_world.x, u_travel - v_world.z) / 1.5;
+            vec2 f = fract(slab), w = fwidth(slab) + 1e-4;
+            float joint = 1.0 - band(f.x, 0.02, 0.98, w.x) * band(f.y, 0.02, 0.98, w.y);
+            albedo *= mix(0.9 + 0.2 * hash(mod(slab, 128.0)), 0.6, joint);
+        }
+
+        vec3 ambient = mix(GROUND_AMBIENT, SKY_AMBIENT, n.y * 0.5 + 0.5);
+        float shade = material == 1 ? contact_shadow(v_world) : 1.0;
+        vec3 color = albedo * shade * (ambient + KEY_COLOR * max(dot(n, KEY_DIR), 0.0));
+        vec3 view = normalize(u_eye - v_world);
+        if (material == 4 || material == 6) {
+            float sheen = pow(1.0 - max(dot(n, view), 0.0), 4.0);
+            color += sheen * vec3(0.30, 0.26, 0.32) + pow(max(dot(reflect(-KEY_DIR, n), view), 0.0), 40.0) * KEY_COLOR * 0.5;
+        }
+
+        float fog = 1.0 - exp(-pow(distance(u_eye, v_world) * 0.0042, 1.6));
+        o_color = vec4(pow(mix(color, FOG_COLOR, fog), vec3(1.0 / 2.2)), 1.0);
+    }
+    """
+
+/// A triangle that covers the screen; it needs no vertex buffer.
+pub const SCREEN_VERTEX: str = """
+    #version 300 es
+    precision highp float;
+    out vec2 v_uv;
+    void main() {
+        v_uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        gl_Position = vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
+    }
+    """
+
+pub const SKY_FRAGMENT: str = """
+    #version 300 es
+    precision highp float;
+    in vec2 v_uv;
+    uniform mat4 u_inverse_view_projection;
+    uniform vec3 u_eye;
+    out vec4 o_color;
+    void main() {
+        vec4 far = u_inverse_view_projection * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
+        float up = normalize(far.xyz / far.w - u_eye).y;
+        vec3 color = mix(vec3(0.50, 0.36, 0.38), vec3(0.09, 0.12, 0.27), smoothstep(0.0, 0.5, up));
+        o_color = vec4(pow(color, vec3(1.0 / 2.2)), 1.0);
+    }
+    """

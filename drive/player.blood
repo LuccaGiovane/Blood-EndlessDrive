@@ -1,0 +1,46 @@
+/// The player's car: lane selection plus a critically damped spring that carries it across.
+namespace drive
+
+const STEER_STIFFNESS: f32 = 11.0
+const ACCELERATION: f32 = 9.0
+const MAX_YAW: f32 = 0.28
+
+@derive(Copy)
+pub struct Player {
+    pub lane: u64
+    pub x: f32
+    pub vx: f32
+    /// Heading in radians, positive to the left (right-hand rule about +Y).
+    pub yaw: f32
+    /// Body roll in radians, leaning out of the turn.
+    pub roll: f32
+    pub speed: f32
+    pub distance: f64
+}
+
+pub fn Player.new() -> Player {
+    let lane = LANE_COUNT / 2
+    Player { lane, x: lane_center(lane), vx: 0.0, yaw: 0.0, roll: 0.0, speed: 14.0, distance: 0.0 }
+}
+
+/// Moves the target one lane left (`-1`) or right (`1`), clamped to the road.
+pub fn Player.steer(mut p: Player, direction: i32) {
+    if direction < 0 && p.lane > 0 { p.lane -= 1 }
+    if direction > 0 && p.lane + 1 < LANE_COUNT { p.lane += 1 }
+}
+
+pub fn Player.step(mut p: Player, dt: f32, target_speed: f32) {
+    let error = lane_center(p.lane) - p.x
+    let ax = error * STEER_STIFFNESS * STEER_STIFFNESS - 2.0 * STEER_STIFFNESS * p.vx
+    p.vx += ax * dt
+    p.x += p.vx * dt
+
+    let room = ACCELERATION * dt
+    p.speed += std.f32.clamp(target_speed - p.speed, -room, room)
+    p.distance += (p.speed * dt).to_f64()
+
+    let ease = 1.0 - (-14.0 * dt).exp()
+    let yaw = std.f32.clamp(-p.vx / std.f32.max(p.speed, 8.0) * 0.8, -MAX_YAW, MAX_YAW)
+    p.yaw += (yaw - p.yaw) * ease
+    p.roll += (std.f32.clamp(ax * 0.0009, -0.07, 0.07) - p.roll) * ease
+}

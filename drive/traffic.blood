@@ -1,0 +1,151 @@
+/// Other vehicles: spawning, movement and the fairness rule that always leaves a way through.
+namespace drive
+
+const SPAWN_AHEAD: f64 = 240.0
+const DESPAWN_BEHIND: f64 = 30.0
+/// Bumper room plus the time a driver needs to slip through a queue to the lane beyond it.
+const QUEUE_ROOM: f32 = 11.0
+const CROSSING_TIME: f32 = 0.95
+/// Cars due at the player within this many seconds of each other count as one wall.
+const WALL_WINDOW: f32 = 1.3
+/// Lanes a wall may occupy. With four lanes this leaves two open, so an open one is always close.
+const MAX_WALL_LANES: u64 = 2
+
+@derive(Copy, Eq)
+pub enum CarKind {
+    Sedan
+    Taxi
+    Van
+    Truck
+}
+
+/// Overall width and length in metres, used for collision and shared with the models.
+pub fn CarKind.size(k: CarKind) -> (f32, f32) {
+    match k {
+        .Sedan | .Taxi => (1.84, 4.4),
+        .Van => (1.96, 5.0),
+        .Truck => (2.3, 7.6),
+    }
+}
+
+@derive(Copy)
+pub struct Car {
+    pub lane: u64
+    /// Absolute position of the car's centre along the road, in metres.
+    pub s: f64
+    /// Signed speed along the road; negative drives towards the player.
+    pub speed: f32
+    pub kind: CarKind
+    pub paint: u64
+}
+
+pub struct Traffic {
+    pub cars: Vec<Car>
+    priv rng: std.rand.Rng
+    priv cooldown: f32
+}
+
+/// Every car in a lane shares one speed, so traffic never runs into itself.
+pub fn lane_speed(lane: u64) -> f32 {
+    match lane {
+        0 => -11.0,
+        1 => -14.0,
+        2 => 9.0,
+        _ => 7.0,
+    }
+}
+
+pub fn Traffic.new(seed: u64, player_speed: f32) -> Traffic {
+    let t = Traffic { cars: [], rng: std.rand.seeded(seed), cooldown: 0.0 }
+    // Seed the road so the first obstacles are already in sight when the run starts.
+    for slot in 0..4u64 { t.try_spawn(110.0 + slot.to_f64() * 36.0, 0.0, player_speed) }
+    t
+}
+
+pub fn Traffic.step(mut t: Traffic, dt: f32, player_s: f64, player_speed: f32, interval: f32) {
+    let behind = player_s - DESPAWN_BEHIND
+    let any_left = false
+    for c in mut t.cars {
+        c.s += (c.speed * dt).to_f64()
+        if c.s < behind { any_left = true }
+    }
+    if any_left { t.cars.retain { c => c.s >= behind } }
+    t.cooldown -= dt
+    if t.cooldown <= 0.0 {
+        t.try_spawn(player_s + SPAWN_AHEAD, player_s, player_speed)
+        t.cooldown = interval * t.rng.range_f32(0.75, 1.25)
+    }
+}
+
+/// Adds a car at `s` in a random lane that has room and does not complete a wall.
+/// When no lane qualifies the slot is skipped, which is what keeps the road passable.
+priv fn Traffic.try_spawn(mut t: Traffic, s: f64, player_s: f64, player_speed: f32) {
+    let first = t.rng.below(LANE_COUNT)
+    for k in 0..LANE_COUNT {
+        let lane = (first + k) % LANE_COUNT
+        let due = contact_time(s, lane_speed(lane), player_s, player_speed)
+        if !t.has_room(lane, s, player_speed) || t.wall_lanes(lane, due, player_s, player_speed) >= MAX_WALL_LANES { continue }
+        let kind = match t.rng.below(10) {
+            0 | 1 | 2 | 3 | 4 => CarKind.Sedan,
+            5 | 6 => CarKind.Taxi,
+            7 | 8 => CarKind.Van,
+            _ => CarKind.Truck,
+        }
+        t.cars.push(Car { lane, s, speed: lane_speed(lane), kind, paint: t.rng.below(1024) })
+        return
+    }
+}
+
+/// The gap scales with closing speed, so every lane always has holes long enough to drive through.
+priv fn Traffic.has_room(t: Traffic, lane: u64, s: f64, player_speed: f32) -> bool {
+    let gap = (QUEUE_ROOM + CROSSING_TIME * std.f32.max(player_speed - lane_speed(lane), 0.0)).to_f64()
+    for c in t.cars {
+        if c.lane == lane && (c.s - s).abs() < gap { return false }
+    }
+    true
+}
+
+/// How many lanes other than `lane` are blocked around the moment `due`.
+priv fn Traffic.wall_lanes(t: Traffic, lane: u64, due: f32, player_s: f64, player_speed: f32) -> u64 {
+    let blocked: u64 = 0
+    for other in 0..LANE_COUNT {
+        if other == lane { continue }
+        for c in t.cars {
+            if c.lane == other && (contact_time(c.s, c.speed, player_s, player_speed) - due).abs() < WALL_WINDOW {
+                blocked += 1
+                break
+            }
+        }
+    }
+    blocked
+}
+
+/// Seconds until the player draws level with a car; large when it is never reached.
+priv fn contact_time(s: f64, speed: f32, player_s: f64, player_speed: f32) -> f32 {
+    (s - player_s).to_f32() / std.f32.max(player_speed - speed, 0.5)
+}
+
+/// Seconds until the nearest car still ahead in `lane` is reached, or 1000 when it is clear.
+pub fn Traffic.time_to_contact(t: Traffic, lane: u64, player_s: f64, player_speed: f32) -> f32 {
+    let best: f32 = 1000.0
+    for c in t.cars {
+        let (_, length) = c.kind.size()
+        let nose = c.s - length.to_f64() * 0.5 - 2.4
+        if c.lane == lane && c.s + length.to_f64() * 0.5 + 2.4 > player_s {
+            best = std.f32.min(best, std.f32.max(contact_time(nose, c.speed, player_s, player_speed), 0.0))
+        }
+    }
+    best
+}
+
+/// Whether the player's body overlaps any car. The box is slightly forgiving at the sides.
+pub fn Traffic.hits(t: Traffic, x: f32, s: f64) -> bool {
+    let (player_width, player_length) = CarKind.Sedan.size()
+    for c in t.cars {
+        let (width, length) = c.kind.size()
+        let dx = (lane_center(c.lane) - x).abs()
+        let ds = (c.s - s).abs().to_f32()
+        if dx < (width + player_width) * 0.44 && ds < (length + player_length) * 0.48 { return true }
+    }
+    false
+}

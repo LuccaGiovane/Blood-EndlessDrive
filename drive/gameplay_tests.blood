@@ -1,0 +1,194 @@
+/// Behaviour of the playable core: lanes, traffic fairness, collisions, scoring and the game phases.
+namespace drive.gameplay_tests
+
+const DT: f32 = 0.016666667
+
+fn run(mut w: drive.World, seconds: f32) {
+    for _ in 0..(seconds / DT).to_u64() { w.step(DT) }
+}
+
+/// A car parked in world space, `ahead` metres in front of the player.
+fn parked(w: drive.World, lane: u64, ahead: f64) -> drive.Car {
+    drive.Car { lane, s: w.player.distance + ahead, speed: 0.0, kind: .Sedan, paint: 0 }
+}
+
+test "the player starts in a lane that shares its direction" {
+    let w = drive.World.new(1)
+    assert !drive.is_oncoming(w.player.lane)
+    assert w.player.x == drive.lane_center(w.player.lane)
+    assert w.phase == drive.Phase.Playing
+}
+
+test "steering moves the car to the neighbouring lane within half a second" {
+    let p = drive.Player.new()
+    let from = p.lane
+    p.steer(-1)
+    for _ in 0..30u64 { p.step(DT, 20.0) }
+    assert p.lane == from - 1
+    assert (p.x - drive.lane_center(from - 1)).abs() < 0.2
+}
+
+test "steering never leaves the road" {
+    let p = drive.Player.new()
+    for _ in 0..10u64 { p.steer(-1) }
+    assert p.lane == 0
+    for _ in 0..10u64 { p.steer(1) }
+    assert p.lane == drive.LANE_COUNT - 1
+}
+
+test "score is the distance driven in metres" {
+    let w = drive.World.new(1)
+    assert w.score() == 0
+    w.traffic.cars.clear()
+    run(mut w, 1.0)
+    assert w.score() == w.player.distance.to_u64()
+    assert w.score() > 5
+}
+
+test "hitting a car ends the game and freezes the score" {
+    let w = drive.World.new(1)
+    w.traffic.cars.clear()
+    w.traffic.cars.push(parked(w, w.player.lane, 12.0))
+    run(mut w, 2.0)
+    assert w.phase == drive.Phase.GameOver
+    let final_score = w.score()
+    run(mut w, 1.0)
+    assert w.score() == final_score
+}
+
+test "a car in the next lane is not a collision" {
+    let w = drive.World.new(1)
+    w.traffic.cars.clear()
+    w.traffic.cars.push(parked(w, w.player.lane - 1, 12.0))
+    run(mut w, 1.5)
+    assert w.phase == drive.Phase.Playing
+}
+
+test "a long frame cannot tunnel through a car" {
+    let w = drive.World.new(1)
+    w.traffic.cars.clear()
+    w.player.speed = 48.0
+    w.traffic.cars.push(parked(w, w.player.lane, 9.0))
+    for _ in 0..4u64 { w.step(5.0) }
+    assert w.phase == drive.Phase.GameOver
+}
+
+test "pause stops the simulation and resumes it" {
+    let w = drive.World.new(1)
+    run(mut w, 0.5)
+    w.input(.TogglePause)
+    let held = w.player.distance
+    run(mut w, 1.0)
+    assert w.phase == drive.Phase.Paused
+    assert w.player.distance == held
+    w.input(.TogglePause)
+    run(mut w, 0.5)
+    assert w.player.distance > held
+}
+
+test "steering is ignored while paused" {
+    let w = drive.World.new(1)
+    let lane = w.player.lane
+    w.input(.TogglePause)
+    w.input(.Left)
+    assert w.player.lane == lane
+}
+
+test "restart only works after game over and resets the run" {
+    let w = drive.World.new(1)
+    run(mut w, 0.5)
+    w.input(.Restart)
+    assert w.player.distance > 0.0
+    w.phase = .GameOver
+    w.input(.Restart)
+    assert w.phase == drive.Phase.Playing
+    assert w.score() == 0
+}
+
+test "difficulty rises with distance and stays bounded" {
+    assert drive.difficulty(0.0) == 0.0
+    assert drive.difficulty(500.0) < drive.difficulty(2000.0)
+    assert drive.difficulty(1000000.0) <= 1.0
+    assert drive.cruise_speed(0.0) < drive.cruise_speed(1.0)
+    assert drive.spawn_interval(1.0) < drive.spawn_interval(0.0)
+}
+
+test "cars that share a lane never overlap" (seed: u64) {
+    let w = drive.World.new(seed)
+    let compared: u64 = 0
+    for _ in 0..3600u64 {
+        w.step(DT)
+        if w.phase != drive.Phase.Playing { w.phase = .Playing }
+        for i in 0..w.traffic.cars.len() {
+            for j in 0..i {
+                let a = w.traffic.cars[i]
+                let b = w.traffic.cars[j]
+                if a.lane == b.lane {
+                    compared += 1
+                    assert (a.s - b.s).abs() > 7.0
+                }
+            }
+        }
+    }
+    assert compared > 1000
+}
+
+/// Seconds lane `to` stays clear, or zero when a lane crossed on the way there is about to be blocked.
+fn route_time(w: drive.World, to: u64) -> f32 {
+    let p = w.player
+    let lo = std.num.min(p.lane, to)
+    let hi = std.num.max(p.lane, to)
+    for lane in lo..hi + 1 {
+        if lane != p.lane && w.traffic.time_to_contact(lane, p.distance, p.speed) < 0.7 { return 0.0 }
+    }
+    w.traffic.time_to_contact(to, p.distance, p.speed)
+}
+
+/// Looks at all lanes, like a player does, and steps towards the one that stays clear for longest.
+fn autopilot(mut w: drive.World) {
+    let best = w.player.lane
+    let best_time = route_time(w, best) + 0.4
+    for lane in 0..drive.LANE_COUNT {
+        let t = route_time(w, lane)
+        if t > best_time {
+            best = lane
+            best_time = t
+        }
+    }
+    if best < w.player.lane { w.input(.Left) }
+    if best > w.player.lane { w.input(.Right) }
+}
+
+test "traffic always leaves a way through for a driver who looks ahead" (seed: u64) {
+    let w = drive.World.new(seed)
+    for frame in 0..5400u64 {
+        // Ten decisions a second: closer to human reactions than deciding on every frame.
+        if frame % 6 == 0 { autopilot(mut w) }
+        w.step(DT)
+    }
+    assert w.phase == drive.Phase.Playing
+    assert w.score() > 2000
+}
+
+test "a driver who never steers eventually crashes" (seed: u64) {
+    let w = drive.World.new(seed)
+    run(mut w, 120.0)
+    assert w.phase == drive.Phase.GameOver
+}
+
+test "the camera follows the car and keeps it in frame" {
+    let w = drive.World.new(1)
+    let cam = drive.Camera.new()
+    w.traffic.cars.clear()
+    w.input(.Left)
+    for _ in 0..90u64 {
+        w.step(DT)
+        cam.step(w, DT)
+        let clip = cam.projection(1.7777778).mul(cam.view()).mul_vec4(math.Vec4.new(w.player.x, 0.7, 0.0, 1.0))
+        assert clip.w > 0.0
+        assert (clip.x / clip.w).abs() < 0.6
+        assert (clip.y / clip.w).abs() < 0.9
+    }
+    assert cam.eye().y > 2.0
+    assert cam.eye().z > 3.0
+}

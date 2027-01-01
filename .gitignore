@@ -1,0 +1,4 @@
+.toolchain/
+.blood/
+build/
+web/game.wasm

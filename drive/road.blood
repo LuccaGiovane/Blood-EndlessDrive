@@ -1,0 +1,18 @@
+/// Road layout shared by gameplay, rendering and city placement.
+///
+/// World axes follow the `math` package: +X right, +Y up, -Z forward. Positions along the road are
+/// kept as `f64` metres (`s`) and converted to camera-relative `f32` only when drawing, so a long run
+/// never loses precision.
+namespace drive
+
+pub const LANE_COUNT: u64 = 4
+pub const LANE_WIDTH: f32 = 3.5
+pub const ROAD_HALF_WIDTH: f32 = 7.5
+
+/// Centre of `lane`, numbered from the left kerb.
+pub fn lane_center(lane: u64) -> f32 {
+    (lane.to_f32() - (LANE_COUNT - 1).to_f32() * 0.5) * LANE_WIDTH
+}
+
+/// The left half of the road carries traffic towards the player.
+pub fn is_oncoming(lane: u64) -> bool { lane < LANE_COUNT / 2 }

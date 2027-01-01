@@ -1,0 +1,68 @@
+/// Procedural street. The city is an endless row of cells; everything in a cell is derived from a
+/// hash of its index, so nothing is stored and a cell looks the same whenever it comes into view.
+namespace drive
+
+pub const CELL: f64 = 24.0
+/// Every `BLOCK_CELLS`-th cell is an intersection.
+pub const BLOCK_CELLS: i64 = 8
+const CELLS_BEHIND: i64 = 2
+const CELLS_AHEAD: i64 = 14
+
+/// Random number in 0..1 that depends only on the cell, the side of the street and `salt`.
+priv fn cell_random(cell: i64, side: u64, salt: u64) -> f32 {
+    let key = cell.to_u64() & 0xffff_ffff_ffff
+    (std.rand.splitmix_word(key, salt * 2 + side) >> 40).to_f32() / 16777216.0
+}
+
+const FACADE_TINTS: [(f32, f32, f32); 6] = [
+    (0.4, 0.17, 0.12), (0.34, 0.24, 0.17), (0.25, 0.26, 0.28), (0.3, 0.13, 0.11), (0.42, 0.36, 0.28), (0.18, 0.2, 0.25),
+]
+
+pub fn Scene.add_city(mut s: Scene, player_s: f64) {
+    let here = std.f64.floor(player_s / CELL).to_i64()
+    for cell in here - CELLS_BEHIND..here + CELLS_AHEAD {
+        let z = (player_s - (cell.to_f64() + 0.5) * CELL).to_f32()
+        if cell % BLOCK_CELLS == 0 {
+            s.add_intersection(z)
+        } else {
+            for side in 0..2u64 { s.add_cell(cell, side, z) }
+        }
+    }
+}
+
+priv fn Scene.add_intersection(mut s: Scene, z: f32) {
+    s.add(.CrossStreet, Instance { x: 0.0, z })
+    // Each light stands past the junction, as seen by the drivers who must obey it.
+    s.add(.TrafficLight, Instance { x: 8.6, z: z - 12.6, yaw: std.f32.PI })
+    s.add(.TrafficLight, Instance { x: -8.6, z: z + 12.6 })
+}
+
+/// One side of one cell. `side` 0 is the left of the road; the right reuses models turned around.
+priv fn Scene.add_cell(mut s: Scene, cell: i64, side: u64, z: f32) {
+    let sign: f32 = if side == 0 { -1.0 } else { 1.0 }
+    let yaw: f32 = if side == 0 { 0.0 } else { std.f32.PI }
+    s.add(.Sidewalk, Instance { x: 0.0, z, yaw })
+    s.add_building(cell, side, sign, z)
+    s.add(.LampPost, Instance { x: sign * 8.5, y: 0.16, z, yaw })
+    if cell_random(cell, side, 10) < 0.3 {
+        let kind: MeshKind = if cell_random(cell, side, 11) < 0.5 { .SpeedSign } else { .StreetSign }
+        s.add(kind, Instance { x: sign * 9.2, y: 0.16, z: z + 7.0 })
+    }
+    if cell_random(cell, side, 12) < 0.5 {
+        let tone = 0.7 + 0.8 * cell_random(cell, side, 13)
+        s.add(.Tree, Instance { x: sign * 10.2, y: 0.16, z: z - 6.0, yaw: tone * 9.0, r: tone, g: tone, b: 0.6 })
+    }
+    if cell_random(cell, side, 14) < 0.35 { s.add(.Hydrant, Instance { x: sign * 8.4, y: 0.16, z: z + 4.0 }) }
+    if cell_random(cell, side, 15) < 0.4 { s.add(.Bin, Instance { x: sign * 9.0, y: 0.16, z: z - 2.0 }) }
+}
+
+priv fn Scene.add_building(mut s: Scene, cell: i64, side: u64, sign: f32, z: f32) {
+    let tall = cell_random(cell, side, 1)
+    let (r, g, b) = FACADE_TINTS[(cell_random(cell, side, 2) * 5.99).to_u64()]
+    let floors = (4.0 + tall * tall * 11.0).floor()
+    let kind: MeshKind = if tall > 0.72 { .Tower } else { .Block }
+    // Footprints are odd multiples of the 3 m window bay, which centres the windows on each face.
+    let depth: f32 = if kind == MeshKind.Tower || cell_random(cell, side, 3) < 0.5 { 21.0 } else { 15.0 }
+    let height = if kind == MeshKind.Tower { floors * 3.4 * 1.5 } else { floors * 3.4 + 0.8 }
+    s.add(kind, Instance { x: sign * (12.4 + depth * 0.5), z, sx: depth, sy: height, sz: 21.0, r, g, b, seed: cell_random(cell, side, 4) })
+}

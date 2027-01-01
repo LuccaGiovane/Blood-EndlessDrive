@@ -1,0 +1,56 @@
+/// The module's exports. The page owns the clock, the canvas and the keyboard; everything else
+/// happens on this side.
+namespace app
+
+struct Game {
+    world: drive.World
+    camera: drive.Camera
+    scene: drive.Scene
+    renderer: Renderer
+}
+
+/// Creates a game on the page's current WebGL2 context and returns its handle.
+@export("game_open")
+pub fn open(seed: u32) -> u64 needs { Gl } {
+    std.hot.box_new<Game>(Game {
+        world: drive.World.new(seed.to_u64())
+        camera: drive.Camera.new()
+        scene: drive.Scene.new()
+        renderer: Renderer.new()
+    })
+}
+
+/// `action`: 0 left, 1 right, 2 pause, 3 restart. Unknown values are ignored.
+@export("game_input")
+pub fn game_input(handle: u64, action: u32) {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    match action {
+        0 => g.world.input(.Left),
+        1 => g.world.input(.Right),
+        2 => g.world.input(.TogglePause),
+        3 => g.world.input(.Restart),
+        _ => {},
+    }
+}
+
+/// Advances by `dt` seconds and draws into a `width` by `height` pixel canvas.
+@export("game_frame")
+pub fn game_frame(handle: u64, dt: f32, width: u32, height: u32) needs { Gl, Hud } {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    g.world.step(dt)
+    g.camera.step(g.world, dt)
+    g.scene.build(g.world)
+    let w = std.num.max(width, 1)
+    let h = std.num.max(height, 1)
+    let view_projection = g.camera.projection(w.to_f32() / h.to_f32()).mul(g.camera.view())
+    let travel = std.f64.rem_euclid(g.world.player.distance, drive.CELL * drive.BLOCK_CELLS.to_f64()).to_f32()
+    g.renderer.draw(g.scene, Frame { width: w.to_i32(), height: h.to_i32(), view_projection, eye: g.camera.eye(), travel })
+    let phase: u32 = match g.world.phase {
+        .Playing => 0,
+        .Paused => 1,
+        .GameOver => 2,
+    }
+    Hud.update(g.world.score().to_u32(), (g.world.player.speed * 3.6).to_u32(), phase)
+}

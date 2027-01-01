@@ -1,0 +1,128 @@
+// Browser glue: forwards WebGL2 calls, the clock and the keyboard. No game logic lives here.
+
+const decoder = new TextDecoder()
+
+/** Imports for the module. Integer handles index `objects`; 0 is WebGL's null. */
+function createImports(gl, memory, hud) {
+  const objects = [null]
+  const keep = (object) => objects.push(object) - 1
+  const text = (ptr, len) => decoder.decode(new Uint8Array(memory(), ptr >>> 0, len >>> 0))
+  const floats = (ptr, len) => new Float32Array(memory(), ptr >>> 0, len >>> 0)
+
+  const shader = (type, source) => {
+    const s = gl.createShader(type)
+    gl.shaderSource(s, source)
+    gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error(`Shader failed to compile:\n${gl.getShaderInfoLog(s)}`)
+    }
+    return s
+  }
+
+  return {
+    gl_program(vp, vn, fp, fn) {
+      const program = gl.createProgram()
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, text(vp, vn)))
+      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, text(fp, fn)))
+      gl.linkProgram(program)
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error(`Program failed to link:\n${gl.getProgramInfoLog(program)}`)
+      }
+      return keep(program)
+    },
+    gl_use_program: (p) => gl.useProgram(objects[p]),
+    gl_uniform: (p, ptr, len) => keep(gl.getUniformLocation(objects[p], text(ptr, len))),
+    gl_set1i: (l, x) => gl.uniform1i(objects[l], x),
+    gl_set1f: (l, x) => gl.uniform1f(objects[l], x),
+    gl_set2f: (l, x, y) => gl.uniform2f(objects[l], x, y),
+    gl_set3f: (l, x, y, z) => gl.uniform3f(objects[l], x, y, z),
+    gl_set4fv: (l, ptr, len) => gl.uniform4fv(objects[l], floats(ptr, len)),
+    gl_set_matrix: (l, ptr, len) => gl.uniformMatrix4fv(objects[l], false, floats(ptr, len)),
+
+    gl_create_vertex_array: () => keep(gl.createVertexArray()),
+    gl_bind_vertex_array: (a) => gl.bindVertexArray(objects[a]),
+    gl_create_buffer: () => keep(gl.createBuffer()),
+    gl_bind_buffer: (b) => gl.bindBuffer(gl.ARRAY_BUFFER, objects[b]),
+    gl_buffer_data: (ptr, len, usage) => gl.bufferData(gl.ARRAY_BUFFER, floats(ptr, len), usage),
+    gl_attribute(location, size, stride, offset) {
+      gl.enableVertexAttribArray(location)
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset)
+    },
+
+    gl_viewport: (w, h) => gl.viewport(0, 0, w, h),
+    gl_clear: (mask) => gl.clear(mask),
+    gl_enable: (c) => gl.enable(c),
+    gl_disable: (c) => gl.disable(c),
+    gl_draw_arrays: (mode, first, count) => gl.drawArrays(mode, first, count),
+
+    hud_update: hud,
+  }
+}
+
+const KEYS = { KeyA: 0, ArrowLeft: 0, KeyD: 1, ArrowRight: 1, Escape: 2, KeyR: 3 }
+const PHASES = ['playing', 'paused', 'over']
+const MAX_PIXEL_RATIO = 1.5
+
+/**
+ * Loads the module and opens a game on `canvas`. `frame(dt)` advances and draws once; `run()`
+ * drives it from the display clock. Keeping them apart lets tests step the game exactly.
+ */
+export async function createGame({ canvas, root, seed }) {
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' })
+  if (!gl) throw new Error('This game needs WebGL2, which this browser or GPU does not provide.')
+
+  const score = root.querySelectorAll('[data-score]')
+  const speed = root.querySelector('[data-speed]')
+  let shown = ''
+  const hud = (points, kmh, phase) => {
+    const next = `${points}|${kmh}|${phase}`
+    if (next === shown) return
+    shown = next
+    for (const node of score) node.textContent = (points >>> 0).toLocaleString('en-US')
+    speed.textContent = kmh
+    root.dataset.phase = PHASES[phase]
+  }
+
+  let exports
+  const imports = { env: createImports(gl, () => exports.memory.buffer, hud) }
+  const response = await fetch('game.wasm')
+  if (!response.ok) throw new Error(`game.wasm could not be loaded (HTTP ${response.status}).`)
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), imports)
+  exports = instance.exports
+  exports.__wasm_call_ctors?.()
+  const handle = exports.game_open(seed >>> 0)
+
+  const frame = (dt) => {
+    const ratio = Math.min(devicePixelRatio, MAX_PIXEL_RATIO)
+    const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
+    const height = Math.max(1, Math.round(canvas.clientHeight * ratio))
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
+    exports.game_frame(handle, dt, width, height)
+  }
+
+  return {
+    gl,
+    frame,
+    input: (action) => exports.game_input(handle, action),
+    run(onError) {
+      let last = performance.now()
+      const tick = (now) => {
+        try {
+          frame((now - last) / 1000)
+          last = now
+          requestAnimationFrame(tick)
+        } catch (error) {
+          onError(error)
+        }
+      }
+      requestAnimationFrame(tick)
+      addEventListener('keydown', (event) => {
+        const action = KEYS[event.code]
+        if (action === undefined || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+        event.preventDefault()
+        exports.game_input(handle, action)
+      })
+      canvas.addEventListener('webglcontextlost', () => onError(new Error('The GPU context was lost. Reload the page.')))
+    },
+  }
+}

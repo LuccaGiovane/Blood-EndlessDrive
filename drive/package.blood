@@ -1,0 +1,8 @@
+/// `drive`: gameplay, camera, procedural city and mesh generation.
+/// No capabilities and no FFI, so every rule in it runs under native `blood test`.
+Package {
+    name: "drive"
+    src: "."
+    deps: [Dep { name: "math", source: .Blood, caps: [] }]
+    caps: []
+}

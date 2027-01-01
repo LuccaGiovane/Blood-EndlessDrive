@@ -1,0 +1,42 @@
+/// WebGL2 and page bindings. BLOOD 0.0.30 ships no browser GPU backend (`pkg/gpu` is a contract plus
+/// a simulator), so these are direct imports: one BLOOD operation per WebGL call, with integer
+/// handles standing in for WebGL objects.
+namespace app
+
+pub extern service Gl {
+    /// Compiles and links a program; the page raises an error carrying the GLSL log on failure.
+    fn program(vertex: [u8], fragment: [u8]) -> u32 = "gl_program"
+    fn use_program(program: u32) = "gl_use_program"
+    fn uniform(program: u32, name: [u8]) -> i32 = "gl_uniform"
+    fn set1i(location: i32, x: i32) = "gl_set1i"
+    fn set1f(location: i32, x: f32) = "gl_set1f"
+    fn set2f(location: i32, x: f32, y: f32) = "gl_set2f"
+    fn set3f(location: i32, x: f32, y: f32, z: f32) = "gl_set3f"
+    fn set4fv(location: i32, values: [f32]) = "gl_set4fv"
+    fn set_matrix(location: i32, columns: [f32]) = "gl_set_matrix"
+
+    fn create_vertex_array() -> u32 = "gl_create_vertex_array"
+    fn bind_vertex_array(array: u32) = "gl_bind_vertex_array"
+    fn create_buffer() -> u32 = "gl_create_buffer"
+    fn bind_buffer(buffer: u32) = "gl_bind_buffer"
+    fn buffer_data(data: [f32], usage: u32) = "gl_buffer_data"
+    fn attribute(location: u32, size: i32, stride: i32, offset: i32) = "gl_attribute"
+
+    fn viewport(width: i32, height: i32) = "gl_viewport"
+    fn clear(mask: u32) = "gl_clear"
+    fn enable(capability: u32) = "gl_enable"
+    fn disable(capability: u32) = "gl_disable"
+    fn draw_arrays(mode: u32, first: i32, count: i32) = "gl_draw_arrays"
+}
+
+/// Everything the page shows outside the canvas.
+pub extern service Hud {
+    fn update(score: u32, speed_kmh: u32, phase: u32) = "hud_update"
+}
+
+pub const TRIANGLES: u32 = 0x0004
+pub const DEPTH_TEST: u32 = 0x0B71
+pub const CULL_FACE: u32 = 0x0B44
+pub const DEPTH_BIT: u32 = 0x0100
+pub const COLOR_BIT: u32 = 0x4000
+pub const STATIC_DRAW: u32 = 0x88E4

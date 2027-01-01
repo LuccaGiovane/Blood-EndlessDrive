@@ -1,0 +1,93 @@
+/// Geometry and city placement: well-formed meshes, stable scrolling and a clear road.
+namespace drive.scene_tests
+
+fn vec3_at(data: Vec<f32>, at: u64) -> math.Vec3 { math.Vec3.new(data[at], data[at + 1], data[at + 2]) }
+
+fn scene_at(distance: f64) -> drive.Scene {
+    let w = drive.World.new(3)
+    w.traffic.cars.clear()
+    w.player.distance = distance
+    let s = drive.Scene.new()
+    s.build(w)
+    s
+}
+
+test "every mesh is a list of outward, non-degenerate triangles with unit normals" {
+    for kind in drive.MeshKind.ALL {
+        let data = drive.build_mesh(kind)
+        assert data.len() > 0
+        assert data.len() % (3 * drive.VERTEX_FLOATS) == 0
+        let at: u64 = 0
+        while at < data.len() {
+            let a = vec3_at(data, at)
+            let b = vec3_at(data, at + drive.VERTEX_FLOATS)
+            let c = vec3_at(data, at + 2 * drive.VERTEX_FLOATS)
+            let face = b.sub(a).cross(c.sub(a))
+            let n = vec3_at(data, at + 3)
+            assert face.length() > 0.0
+            assert (n.length() - 1.0).abs() < 0.001
+            assert face.dot(n) > 0.0
+            at += 3 * drive.VERTEX_FLOATS
+        }
+    }
+}
+
+test "car models stay inside the box used for collisions" {
+    for kind in [drive.CarKind.Sedan, drive.CarKind.Taxi, drive.CarKind.Van, drive.CarKind.Truck] {
+        let (width, length) = kind.size()
+        let data = drive.build_mesh(drive.car_mesh(kind))
+        assert data.len() > 0
+        let at: u64 = 0
+        while at < data.len() {
+            assert data[at].abs() <= width * 0.5 + 0.16
+            assert data[at + 2].abs() <= length * 0.5 + 0.06
+            assert data[at + 1] >= -0.01
+            at += drive.VERTEX_FLOATS
+        }
+    }
+}
+
+test "buildings never reach the road" {
+    let s = scene_at(1234.5)
+    for kind in [drive.MeshKind.Block, drive.MeshKind.Tower] {
+        let batch = s.batch(kind)
+        assert batch.len() > 0
+        let at: u64 = 0
+        while at < batch.len() {
+            assert batch[at].abs() - batch[at + 4] * 0.5 > drive.ROAD_HALF_WIDTH + 2.0
+            at += drive.INSTANCE_FLOATS
+        }
+    }
+}
+
+test "the city stays fixed to the ground as the player advances" {
+    let near = scene_at(1000.0)
+    let far = scene_at(1005.0)
+    let a = near.batch(.Block)
+    let b = far.batch(.Block)
+    // The same building is five metres closer, with identical size and colour.
+    let matched = false
+    let at: u64 = 0
+    while at < b.len() {
+        let same = (b[at] - a[0]).abs() < 0.001 && (b[at + 2] - a[2] - 5.0).abs() < 0.001
+        if same && b[at + 5] == a[5] && b[at + 8] == a[8] { matched = true }
+        at += drive.INSTANCE_FLOATS
+    }
+    assert matched
+}
+
+test "city detail is steady however far the player has driven" {
+    let near = scene_at(1000.0).instance_count()
+    let far = scene_at(1000.0 + 192.0 * 5000.0).instance_count()
+    assert near > 100
+    assert near.to_f32() / far.to_f32() > 0.8 && near.to_f32() / far.to_f32() < 1.25
+}
+
+test "traffic and the player are drawn" {
+    let w = drive.World.new(3)
+    let s = drive.Scene.new()
+    s.build(w)
+    assert s.batch(.PlayerCar).len() == drive.INSTANCE_FLOATS
+    let cars = s.batch(.Sedan).len() + s.batch(.Taxi).len() + s.batch(.Van).len() + s.batch(.Truck).len()
+    assert cars == w.traffic.cars.len() * drive.INSTANCE_FLOATS
+}

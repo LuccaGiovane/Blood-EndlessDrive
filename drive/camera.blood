@@ -1,0 +1,50 @@
+/// Third-person chase camera. The player's car is always at z = 0, so the camera only tracks the
+/// lateral offset, speed and crash shake.
+namespace drive
+
+const NEAR: f32 = 0.3
+const FAR: f32 = 700.0
+
+@derive(Copy)
+pub struct Camera {
+    priv x: f32
+    priv roll: f32
+    priv fov: f32
+    priv pull_back: f32
+    priv shake: f32
+    priv time: f32
+}
+
+pub fn Camera.new() -> Camera {
+    Camera { x: lane_center(LANE_COUNT / 2), roll: 0.0, fov: 0.95, pull_back: 0.0, shake: 0.0, time: 0.0 }
+}
+
+pub fn Camera.step(mut c: Camera, w: World, dt: f32) {
+    if w.phase == Phase.Paused { return }
+    let p = w.player
+    let pace = std.f32.clamp((p.speed - 14.0) / 32.0, 0.0, 1.0)
+    c.time += dt
+    c.x += (p.x * 0.86 - c.x) * ease(7.0, dt)
+    c.roll += (std.f32.clamp(-p.vx * 0.0035, -0.035, 0.035) - c.roll) * ease(6.0, dt)
+    c.fov += (std.f32.lerp(0.95, 1.2, pace) - c.fov) * ease(2.0, dt)
+    c.pull_back += (pace * 0.9 - c.pull_back) * ease(2.0, dt)
+    c.shake = if w.phase == Phase.GameOver { 0.5 * (-4.5 * w.crash_time).exp() } else { pace * 0.008 }
+}
+
+/// Frame-rate independent smoothing factor.
+priv fn ease(rate: f32, dt: f32) -> f32 { 1.0 - (-rate * dt).exp() }
+
+pub fn Camera.eye(c: Camera) -> math.Vec3 {
+    let sx = (c.time * 41.0).sin() * c.shake
+    let sy = (c.time * 53.0).sin() * c.shake
+    math.Vec3.new(c.x + sx, 3.0 + c.pull_back * 0.25 + sy, 7.2 + c.pull_back)
+}
+
+pub fn Camera.view(c: Camera) -> math.Mat4 {
+    let target = math.Vec3.new(c.x * 0.92, 1.35, -9.0)
+    math.Mat4.look_at_rh(c.eye(), target, math.Vec3.new(c.roll.sin(), c.roll.cos(), 0.0))
+}
+
+pub fn Camera.projection(c: Camera, aspect: f32) -> math.Mat4 {
+    math.Mat4.perspective_rh_no(c.fov, aspect, NEAR, FAR)
+}
