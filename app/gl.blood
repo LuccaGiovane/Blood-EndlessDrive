@@ -35,7 +35,11 @@ pub extern service Gl {
     fn attach_texture(attachment: u32, texture: u32) = "gl_attach_texture"
     fn create_renderbuffer() -> u32 = "gl_create_renderbuffer"
     fn attach_renderbuffer(attachment: u32, renderbuffer: u32) = "gl_attach_renderbuffer"
-    fn renderbuffer_storage(renderbuffer: u32, internal: u32, width: i32, height: i32) = "gl_renderbuffer_storage"
+    /// `samples` 0 gives an ordinary single-sample buffer.
+    fn renderbuffer_storage(renderbuffer: u32, samples: i32, internal: u32, width: i32, height: i32) = "gl_renderbuffer_storage"
+    /// Copies between framebuffers of equal size, averaging samples.
+    fn blit(from: u32, to: u32, width: i32, height: i32, mask: u32) = "gl_blit"
+    fn blend_func(source: u32, destination: u32) = "gl_blend_func"
     fn front_face(winding: u32) = "gl_front_face"
     fn generate_mipmap(target: u32) = "gl_generate_mipmap"
     fn texture_parameter(target: u32, name: u32, value: u32) = "gl_texture_parameter"
@@ -73,9 +77,11 @@ pub const TEXTURE_WRAP_S: u32 = 0x2802
 pub const TEXTURE_WRAP_T: u32 = 0x2803
 pub const LINEAR: u32 = 0x2601
 pub const CLAMP_TO_EDGE: u32 = 0x812F
-pub const RGBA8: u32 = 0x8058
-pub const RGBA: u32 = 0x1908
-pub const UNSIGNED_BYTE: u32 = 0x1401
+pub const R11F_G11F_B10F: u32 = 0x8C3A
+pub const RGB: u32 = 0x1907
+pub const HALF_FLOAT: u32 = 0x140B
+pub const BLEND: u32 = 0x0BE2
+pub const ONE: u32 = 1
 pub const DEPTH_COMPONENT24: u32 = 0x81A6
 pub const COLOR_ATTACHMENT0: u32 = 0x8CE0
 pub const DEPTH_ATTACHMENT: u32 = 0x8D00

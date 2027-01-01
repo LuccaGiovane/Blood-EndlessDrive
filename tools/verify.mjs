@@ -17,12 +17,12 @@ const out = process.argv[2] ?? 'build/shots'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function launch() {
+async function launch(flags = []) {
   if (!CHROME) throw new Error('Chrome or Edge not found; set CHROME to its path.')
   const profile = await mkdtemp(join(tmpdir(), 'drive-verify-'))
   const child = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--hide-scrollbars', '--force-device-scale-factor=1', `--window-size=${WIDTH},${HEIGHT}`,
-    '--ignore-gpu-blocklist', 'about:blank'])
+    '--ignore-gpu-blocklist', ...flags, 'about:blank'])
   const endpoint = await new Promise((resolve, reject) => {
     let log = ''
     child.stderr.on('data', (data) => {
@@ -176,6 +176,13 @@ async function gameplay(origin, base) {
 
 await mkdir(out, { recursive: true })
 const server = await serve()
+// On a laptop with two GPUs this times the dedicated one as well; elsewhere it repeats the first.
+const dedicated = await launch(['--force_high_performance_gpu', '--use-angle=d3d11'])
+try {
+  await timing(dedicated.origin, `http://127.0.0.1:${server.address().port}`)
+} finally {
+  await dedicated.close()
+}
 const browser = await launch()
 try {
   const base = `http://127.0.0.1:${server.address().port}`

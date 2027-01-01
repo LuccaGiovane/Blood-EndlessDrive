@@ -1,0 +1,37 @@
+/// Lowers the render scale when the GPU cannot keep up. It never raises it again within a run: with
+/// vertical sync a fast frame and a barely fast enough one look the same, so raising would oscillate.
+namespace drive
+
+const SLOW_FRAME: f32 = 0.0215
+/// Longer gaps come from a hidden tab or a debugger, not from rendering.
+const STALL: f32 = 0.2
+const PATIENCE: u64 = 30
+const STEP: f32 = 0.9
+
+@derive(Copy)
+pub struct Resolution {
+    pub scale: f32
+    priv slow_frames: u64
+}
+
+pub const Resolution.FLOOR: f32 = 0.55
+
+pub fn Resolution.new() -> Resolution { Resolution { scale: 1.0, slow_frames: 0 } }
+
+pub fn Resolution.observe(mut r: Resolution, dt: f32) {
+    if dt > STALL { return }
+    if dt < SLOW_FRAME {
+        r.slow_frames = 0
+        return
+    }
+    r.slow_frames += 1
+    if r.slow_frames >= PATIENCE {
+        r.slow_frames = 0
+        r.scale = std.f32.max(r.scale * STEP, Resolution.FLOOR)
+    }
+}
+
+/// `size` pixels after scaling, never less than one.
+pub fn Resolution.apply(r: Resolution, size: u32) -> i32 {
+    std.num.max((size.to_f32() * r.scale).round().to_i32(), 1)
+}

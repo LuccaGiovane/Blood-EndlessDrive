@@ -67,10 +67,16 @@ function createImports(gl, memory, hud) {
     gl_create_renderbuffer: () => keep(gl.createRenderbuffer()),
     gl_attach_renderbuffer: (attachment, r) =>
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, objects[r]),
-    gl_renderbuffer_storage(r, internal, width, height) {
+    gl_renderbuffer_storage(r, samples, internal, width, height) {
       gl.bindRenderbuffer(gl.RENDERBUFFER, objects[r])
-      gl.renderbufferStorage(gl.RENDERBUFFER, internal, width, height)
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, internal, width, height)
     },
+    gl_blit(from, to, width, height, mask) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, objects[from])
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, objects[to])
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST)
+    },
+    gl_blend_func: (source, destination) => gl.blendFunc(source, destination),
     gl_front_face: (winding) => gl.frontFace(winding),
     gl_generate_mipmap: (target) => gl.generateMipmap(target),
     gl_texture_parameter: (target, name, value) => gl.texParameteri(target, name, value),
@@ -98,8 +104,9 @@ const MAX_PIXEL_RATIO = 1.5
  * drives it from the display clock. Keeping them apart lets tests step the game exactly.
  */
 export async function createGame({ canvas, root, seed }) {
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' })
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' })
   if (!gl) throw new Error('This game needs WebGL2, which this browser or GPU does not provide.')
+  if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This game needs a GPU that can render HDR colour (EXT_color_buffer_float).')
 
   const score = root.querySelectorAll('[data-score]')
   const speed = root.querySelector('[data-speed]')

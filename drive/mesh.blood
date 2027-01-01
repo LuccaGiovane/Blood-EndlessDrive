@@ -2,8 +2,9 @@
 /// triangle lists, because the models are small enough that an index buffer would not pay off.
 namespace drive
 
-/// Floats per vertex: position 3, normal 3, colour 3, material 1, tint weight 1.
-pub const VERTEX_FLOATS: u64 = 11
+/// Floats per vertex: position 3, normal 3, colour 3, material 1, tint weight 1,
+/// glow 1.
+pub const VERTEX_FLOATS: u64 = 12
 
 /// Surface classes the scene shader knows how to shade.
 pub const MAT_PLAIN: f32 = 0.0
@@ -22,6 +23,8 @@ pub struct Style {
     pub material: f32 = 0.0
     /// How much of the instance colour multiplies into the vertex colour.
     pub tint: f32 = 0.0
+    /// Emitted light as a multiple of the colour. Above 1 it blooms.
+    pub glow: f32 = 0.0
 }
 
 pub fn grey(v: f32) -> Style { Style { r: v, g: v, b: v } }
@@ -50,6 +53,7 @@ priv fn put_vertex(mut m: Vec<f32>, p: math.Vec3, n: math.Vec3, s: Style) {
     m.push(s.b)
     m.push(s.material)
     m.push(s.tint)
+    m.push(s.glow)
 }
 
 /// A flat quad, counter-clockwise seen from its front.

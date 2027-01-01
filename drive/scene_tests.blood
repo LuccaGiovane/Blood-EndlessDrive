@@ -126,3 +126,28 @@ fn is_backed(units: Vec<f32>, at: u64, buildings: Vec<f32>) -> bool {
     }
     false
 }
+
+test "light sources carry glow and ordinary surfaces do not" {
+    for kind in [drive.MeshKind.LampPost, drive.MeshKind.NeonBlade, drive.MeshKind.NeonBoard, drive.MeshKind.TrafficLight, drive.MeshKind.PlayerCar, drive.MeshKind.Sedan, drive.MeshKind.Van, drive.MeshKind.Truck] {
+        assert brightest(kind) >= 2.0
+    }
+    for kind in [drive.MeshKind.Tree, drive.MeshKind.Bench, drive.MeshKind.Sidewalk, drive.MeshKind.Ground] {
+        assert brightest(kind) == 0.0
+    }
+}
+
+fn brightest(kind: drive.MeshKind) -> f32 {
+    let data = drive.build_mesh(kind)
+    let most: f32 = 0.0
+    let at = drive.VERTEX_FLOATS - 1
+    while at < data.len() {
+        most = std.f32.max(most, data[at])
+        at += drive.VERTEX_FLOATS
+    }
+    most
+}
+
+test "neon signs line the street" {
+    let s = scene_at(1000.0)
+    assert s.batch(.NeonBlade).len() + s.batch(.NeonBoard).len() > 20 * drive.INSTANCE_FLOATS
+}

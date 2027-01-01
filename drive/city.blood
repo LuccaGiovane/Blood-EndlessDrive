@@ -99,11 +99,28 @@ priv fn Scene.add_building(mut s: Scene, cell: i64, side: u64, sign: f32, z: f32
 
 const AWNING_TINTS: [(f32, f32, f32); 4] = [(0.45, 0.05, 0.05), (0.04, 0.2, 0.14), (0.06, 0.1, 0.28), (0.5, 0.33, 0.08)]
 
+const NEON_TINTS: [(f32, f32, f32); 6] = [
+    (1.0, 0.08, 0.35), (0.05, 0.75, 1.0), (1.0, 0.35, 0.04), (0.5, 0.12, 1.0), (0.1, 1.0, 0.45), (1.0, 0.1, 0.08),
+]
+
+priv fn Scene.add_neon(mut s: Scene, cell: i64, side: u64, x: f32, z: f32, yaw: f32) {
+    if cell_random(cell, side, 51) < 0.5 {
+        let (r, g, b) = NEON_TINTS[(cell_random(cell, side, 52) * 5.99).to_u64()]
+        let slot = (cell_random(cell, side, 53) * 2.99).floor() - 1.0
+        s.add(.NeonBlade, Instance { x, y: 4.2, z: z + slot * 2.0 * BAY + BAY * 0.5, yaw, r, g, b })
+    }
+    if cell_random(cell, side, 54) < 0.4 {
+        let (r, g, b) = NEON_TINTS[(cell_random(cell, side, 55) * 5.99).to_u64()]
+        s.add(.NeonBoard, Instance { x, y: 3.55, z: z - 2.0 * BAY + cell_random(cell, side, 56) * 4.0 * BAY, yaw, r, g, b })
+    }
+}
+
 /// Air conditioners under the windows and awnings over the shops.
 priv fn Scene.add_fittings(mut s: Scene, cell: i64, side: u64, z: f32, floors: u64) {
     let x = if side == 0 { -FRONTAGE } else { FRONTAGE }
     let yaw: f32 = if side == 0 { 0.0 } else { std.f32.PI }
     let (r, g, b) = AWNING_TINTS[(cell_random(cell, side, 50) * 3.99).to_u64()]
+    s.add_neon(cell, side, x, z, yaw)
     for bay in 0..7u64 {
         let bay_z = z + (bay.to_f32() - 3.0) * BAY
         if cell_random(cell, side, 60 + bay) < 0.4 { s.add(.Awning, Instance { x, y: 2.9, z: bay_z, yaw, r, g, b }) }

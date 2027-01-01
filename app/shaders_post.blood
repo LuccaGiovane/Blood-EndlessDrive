@@ -1,0 +1,80 @@
+/// Full-screen passes that turn the linear HDR scene into the final picture.
+namespace app
+
+const POST_INPUT: str = """
+    in vec2 v_uv;
+    uniform sampler2D u_source;
+    uniform vec2 u_texel;
+    out vec4 o_color;
+
+    """
+
+/// Halves the image with a 13-tap filter (Jimenez, 2014) that does not shimmer as lights move. The
+/// first step also keeps only what is brighter than the threshold.
+const BLOOM_DOWN: str = """
+    uniform float u_threshold;
+
+    vec3 tap(float x, float y) { return texture(u_source, v_uv + vec2(x, y) * u_texel).rgb; }
+
+    // A soft knee avoids a visible edge where a surface crosses the threshold.
+    vec3 bright_part(vec3 c) {
+        float peak = max(c.r, max(c.g, c.b));
+        float knee = u_threshold * 0.5;
+        float soft = clamp(peak - u_threshold + knee, 0.0, 2.0 * knee);
+        float keep = max(soft * soft / (4.0 * knee + 1e-4), peak - u_threshold);
+        return c * keep / max(peak, 1e-4);
+    }
+
+    // Weighing blocks by brightness stops single bright pixels from flickering into large blobs.
+    float weight(vec3 c) { return u_threshold > 0.0 ? 1.0 / (1.0 + max(c.r, max(c.g, c.b))) : 1.0; }
+
+    void main() {
+        vec3 a = tap(-2.0, 2.0), b = tap(0.0, 2.0), c = tap(2.0, 2.0);
+        vec3 d = tap(-2.0, 0.0), e = tap(0.0, 0.0), f = tap(2.0, 0.0);
+        vec3 g = tap(-2.0, -2.0), h = tap(0.0, -2.0), i = tap(2.0, -2.0);
+        vec3 j = tap(-1.0, 1.0), k = tap(1.0, 1.0), l = tap(-1.0, -1.0), m = tap(1.0, -1.0);
+        vec3 blocks[5] = vec3[5]((j + k + l + m) * 0.25, (a + b + d + e) * 0.25, (b + c + e + f) * 0.25,
+            (d + e + g + h) * 0.25, (e + f + h + i) * 0.25);
+        vec3 sum = vec3(0.0);
+        float total = 0.0;
+        for (int n = 0; n < 5; n++) {
+            float w = (n == 0 ? 0.5 : 0.125) * weight(blocks[n]);
+            sum += blocks[n] * w;
+            total += w;
+        }
+        vec3 color = sum / total;
+        o_color = vec4(u_threshold > 0.0 ? bright_part(color) : color, 1.0);
+    }
+    """
+
+/// Enlarges a level with a 3 by 3 tent; blending adds it to the sharper level above.
+const BLOOM_UP: str = """
+    void main() {
+        vec3 sum = vec3(0.0);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float w = float((2 - abs(x)) * (2 - abs(y))) / 16.0;
+                sum += texture(u_source, v_uv + vec2(x, y) * u_texel).rgb * w;
+            }
+        }
+        o_color = vec4(sum, 1.0);
+    }
+    """
+
+const COMPOSITE: str = """
+    uniform sampler2D u_bloom;
+
+    // ACES filmic curve (Narkowicz fit): rolls highlights off instead of clipping them.
+    vec3 filmic(vec3 x) { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+
+    void main() {
+        vec3 color = texture(u_source, v_uv).rgb + texture(u_bloom, v_uv).rgb * 0.26;
+        o_color = vec4(pow(filmic(color), vec3(1.0 / 2.2)), 1.0);
+    }
+    """
+
+pub fn bloom_down_fragment() -> str { "${GLSL_HEADER}${POST_INPUT}${BLOOM_DOWN}" }
+
+pub fn bloom_up_fragment() -> str { "${GLSL_HEADER}${POST_INPUT}${BLOOM_UP}" }
+
+pub fn composite_fragment() -> str { "${GLSL_HEADER}${POST_INPUT}${COMPOSITE}" }

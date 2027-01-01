@@ -22,6 +22,8 @@ pub enum MeshKind {
     AirUnit
     Awning
     WaterTank
+    NeonBlade
+    NeonBoard
     PlayerCar
     Sedan
     Taxi
@@ -29,13 +31,13 @@ pub enum MeshKind {
     Truck
 }
 
-pub const MeshKind.COUNT: u64 = 22
+pub const MeshKind.COUNT: u64 = 24
 
 /// Drawing order: small things near the road first and large backdrops last, so the depth test
 /// rejects hidden pixels before they are shaded.
-pub const MeshKind.ALL: [MeshKind; 22] = [
+pub const MeshKind.ALL: [MeshKind; 24] = [
     .PlayerCar, .Truck, .Van, .Taxi, .Sedan, .Tree, .Bollard, .Bench, .Bin, .Hydrant, .LampPost, .SpeedSign, .StreetSign,
-    .TrafficLight, .Awning, .AirUnit, .Sidewalk, .Block, .Tower, .WaterTank, .CrossStreet, .Ground,
+    .TrafficLight, .Awning, .AirUnit, .NeonBlade, .NeonBoard, .Sidewalk, .Block, .Tower, .WaterTank, .CrossStreet, .Ground,
 ]
 
 /// Position of a kind in `ALL`, which is also its batch and vertex-array slot.
@@ -44,6 +46,15 @@ pub fn MeshKind.slot(k: MeshKind) -> u64 {
         if MeshKind.ALL[i] == k { return i }
     }
     0
+}
+
+/// Whether the wet road shows this mesh. The road itself cannot mirror itself, and small fittings
+/// vanish in the blur, so drawing them twice would be wasted work.
+pub fn MeshKind.is_mirrored(k: MeshKind) -> bool {
+    match k {
+        .Ground | .CrossStreet | .Sidewalk | .Bollard | .Bench | .Bin | .Hydrant | .AirUnit | .WaterTank => false,
+        _ => true,
+    }
 }
 
 pub fn car_mesh(kind: CarKind) -> MeshKind {
@@ -59,8 +70,8 @@ const PAINT: Style = Style { r: 1.0, g: 1.0, b: 1.0, material: 6.0, tint: 1.0 }
 const GLASS: Style = Style { r: 0.03, g: 0.04, b: 0.06, material: 4.0 }
 const TRIM: Style = Style { r: 0.035, g: 0.035, b: 0.04 }
 const METAL: Style = Style { r: 0.3, g: 0.31, b: 0.32, material: 5.0 }
-const HEADLIGHT: Style = Style { r: 1.0, g: 0.95, b: 0.82 }
-const TAILLIGHT: Style = Style { r: 0.9, g: 0.04, b: 0.03 }
+const HEADLIGHT: Style = Style { r: 1.0, g: 0.93, b: 0.8, glow: 16.0 }
+const TAILLIGHT: Style = Style { r: 0.95, g: 0.03, b: 0.02, glow: 5.0 }
 const PLATE: Style = Style { r: 0.75, g: 0.76, b: 0.72 }
 
 /// Dimensions shared by every four-wheeled body.
@@ -86,11 +97,13 @@ pub fn build_mesh(kind: MeshKind) -> Vec<f32> {
         .AirUnit => air_unit(mut m),
         .Awning => awning(mut m),
         .WaterTank => water_tank(mut m),
+        .NeonBlade => neon_blade(mut m),
+        .NeonBoard => neon_board(mut m),
         .PlayerCar => player_car(mut m),
         .Sedan => sedan(mut m),
         .Taxi => {
             sedan(mut m)
-            put_hull(mut m, sym(0.32, 0.2, 0.44), 1.41, sym(0.26, 0.24, 0.4), 1.6, Style { r: 0.95, g: 0.9, b: 0.7 })
+            put_hull(mut m, sym(0.32, 0.2, 0.44), 1.41, sym(0.26, 0.24, 0.4), 1.6, Style { r: 1.0, g: 0.8, b: 0.4, glow: 2.5 })
         },
         .Van => van(mut m),
         .Truck => truck(mut m),
@@ -157,7 +170,7 @@ priv fn lamp_post(mut m: Vec<f32>) {
     put_tube(mut m, math.Vec3.new(0.0, 7.5, 0.0), math.Vec3.new(1.0, 8.05, 0.0), 0.055, 0.05, 6, METAL)
     put_tube(mut m, math.Vec3.new(0.95, 8.04, 0.0), math.Vec3.new(2.1, 8.1, 0.0), 0.05, 0.045, 6, METAL)
     put_hull(mut m, Rect { x0: 1.75, x1: 2.75, z0: -0.17, z1: 0.17 }, 8.0, Rect { x0: 1.85, x1: 2.6, z0: -0.1, z1: 0.1 }, 8.18, METAL)
-    put_box(mut m, Rect { x0: 1.85, x1: 2.65, z0: -0.13, z1: 0.13 }, 7.94, 7.999, Style { r: 1.0, g: 0.86, b: 0.6 })
+    put_box(mut m, Rect { x0: 1.85, x1: 2.65, z0: -0.13, z1: 0.13 }, 7.94, 7.999, Style { r: 1.0, g: 0.68, b: 0.36, glow: 22.0 })
 }
 
 priv fn sign_pole(mut m: Vec<f32>, height: f32) {
@@ -202,7 +215,7 @@ priv fn traffic_light(mut m: Vec<f32>) {
     put_tube(mut m, math.Vec3.new(0.0, 6.2, 0.0), math.Vec3.new(7.2, 6.3, 0.0), 0.08, 0.05, 6, METAL)
     for x in [3.0f32, 6.8] {
         put_box(mut m, Rect { x0: x - 0.2, x1: x + 0.2, z0: -0.14, z1: 0.14 }, 5.4, 6.6, TRIM)
-        let lamps = [Style { r: 0.14, g: 0.02, b: 0.02 }, Style { r: 0.14, g: 0.1, b: 0.01 }, Style { r: 0.1, g: 0.95, b: 0.45 }]
+        let lamps = [Style { r: 0.14, g: 0.02, b: 0.02 }, Style { r: 0.14, g: 0.1, b: 0.01 }, Style { r: 0.05, g: 1.0, b: 0.45, glow: 7.0 }]
         for i in 0..3u64 {
             let y = 6.36 - i.to_f32() * 0.37
             // Double-sided, so one model serves both directions of traffic.
@@ -268,6 +281,44 @@ priv fn water_tank(mut m: Vec<f32>) {
     }
     put_tube(mut m, math.Vec3.new(0.0, 1.8, 0.0), math.Vec3.new(0.0, 4.4, 0.0), 1.45, 1.35, 12, staves)
     put_tube(mut m, math.Vec3.new(0.0, 4.4, 0.0), math.Vec3.new(0.0, 5.3, 0.0), 1.5, 0.05, 12, TRIM)
+}
+
+const NEON: Style = Style { r: 1.0, g: 1.0, b: 1.0, tint: 1.0, glow: 5.5 }
+const NEON_WHITE: Style = Style { r: 1.0, g: 0.95, b: 0.9, tint: 0.3, glow: 3.5 }
+
+/// A tall sign that sticks out over the pavement, readable from both directions.
+priv fn neon_blade(mut m: Vec<f32>) {
+    put_box(mut m, Rect { x0: 0.25, x1: 1.45, z0: -0.12, z1: 0.12 }, 0.0, 5.2, TRIM)
+    for y in [0.7f32, 4.4] { put_box(mut m, Rect { x0: 0.0, x1: 0.25, z0: -0.05, z1: 0.05 }, y, y + 0.1, METAL) }
+    for (z0, z1) in [(0.12f32, 0.17f32), (-0.17, -0.12)] {
+        for x in [0.3f32, 1.34] { put_box(mut m, Rect { x0: x, x1: x + 0.06, z0, z1 }, 0.08, 5.12, NEON) }
+        for y in [0.06f32, 5.08] { put_box(mut m, Rect { x0: 0.3, x1: 1.4, z0, z1 }, y, y + 0.06, NEON) }
+        // Abstract characters: each is a square with its own strokes.
+        for i in 0..4u64 {
+            let y = 0.5 + i.to_f32() * 1.14
+            put_box(mut m, Rect { x0: 0.52, x1: 1.18, z0, z1 }, y + 0.74, y + 0.82, NEON_WHITE)
+            put_box(mut m, Rect { x0: 0.52, x1: 1.18, z0, z1 }, y + 0.34, y + 0.42, NEON_WHITE)
+            if i % 2 == 0 { put_box(mut m, Rect { x0: 0.81, x1: 0.89, z0, z1 }, y, y + 0.82, NEON_WHITE) }
+            if i != 1 { put_box(mut m, Rect { x0: 0.52, x1: 0.6, z0, z1 }, y, y + 0.42, NEON_WHITE) }
+            if i != 2 { put_box(mut m, Rect { x0: 1.1, x1: 1.18, z0, z1 }, y, y + 0.82, NEON_WHITE) }
+        }
+    }
+}
+
+/// A wide sign flat against the wall above the shops.
+priv fn neon_board(mut m: Vec<f32>) {
+    put_box(mut m, Rect { x0: 0.0, x1: 0.16, z0: -2.6, z1: 2.6 }, 0.0, 1.25, TRIM)
+    let (x0, x1): (f32, f32) = (0.16, 0.22)
+    for y in [0.06f32, 1.13] { put_box(mut m, Rect { x0, x1, z0: -2.52, z1: 2.52 }, y, y + 0.06, NEON) }
+    for z in [-2.52f32, 2.46] { put_box(mut m, Rect { x0, x1, z0: z, z1: z + 0.06 }, 0.06, 1.19, NEON) }
+    for i in 0..6u64 {
+        let z = -2.05 + i.to_f32() * 0.72
+        put_box(mut m, Rect { x0, x1, z0: z, z1: z + 0.08 }, 0.3, 0.95, NEON_WHITE)
+        if i % 3 != 1 { put_box(mut m, Rect { x0, x1, z0: z, z1: z + 0.46 }, 0.87, 0.95, NEON_WHITE) }
+        if i % 2 == 0 { put_box(mut m, Rect { x0, x1, z0: z, z1: z + 0.4 }, 0.58, 0.66, NEON_WHITE) }
+        if i % 3 != 2 { put_box(mut m, Rect { x0, x1, z0: z, z1: z + 0.46 }, 0.3, 0.38, NEON_WHITE) }
+        if i % 4 == 1 { put_box(mut m, Rect { x0, x1, z0: z + 0.38, z1: z + 0.46 }, 0.3, 0.95, NEON_WHITE) }
+    }
 }
 
 // Vehicles.

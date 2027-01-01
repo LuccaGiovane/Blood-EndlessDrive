@@ -11,9 +11,9 @@ pub const GLSL_HEADER: str = """
 /// The sky as a function of direction. The sky pass, the fog and ambient reflections all use it, so
 /// they always agree.
 pub const GLSL_SKY: str = """
-    const vec3 HORIZON = vec3(0.235, 0.165, 0.185);
-    const vec3 ZENITH = vec3(0.035, 0.05, 0.13);
-    const vec3 GROUND_BOUNCE = vec3(0.07, 0.055, 0.05);
+    const vec3 HORIZON = vec3(0.040, 0.034, 0.060);
+    const vec3 ZENITH = vec3(0.005, 0.009, 0.026);
+    const vec3 GROUND_BOUNCE = vec3(0.026, 0.019, 0.016);
 
     vec3 sky_color(vec3 dir) {
         vec3 up = mix(HORIZON, ZENITH, smoothstep(0.0, 0.5, dir.y));

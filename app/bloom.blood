@@ -1,0 +1,66 @@
+/// Glow around bright light: the scene's highlights are shrunk level by level and added back up, so
+/// each light gets a tight core and a wide soft halo for the price of a few small images.
+namespace app
+
+const LEVELS: u64 = 6
+/// Scene values above this bloom. Lit walls stay below it; only emitters and their mirrors pass.
+const THRESHOLD: f32 = 1.1
+const SOURCE_UNIT: u32 = 3
+
+@derive(Copy)
+struct FilterProgram {
+    id: u32
+    texel: i32
+    /// -1 in the program that has no threshold.
+    threshold: i32
+}
+
+pub struct Bloom {
+    priv levels: Vec<Target>
+    priv down: FilterProgram
+    priv up: FilterProgram
+}
+
+pub fn Bloom.new() -> Bloom needs { Gl } {
+    let levels: Vec<Target> = []
+    for _ in 0..LEVELS { levels.push(Target.new(LINEAR, false)) }
+    let down = Gl.program(SCREEN_VERTEX, bloom_down_fragment())
+    Gl.use_program(down)
+    Gl.set1i(Gl.uniform(down, "u_source"), SOURCE_UNIT.to_i32())
+    let up = Gl.program(SCREEN_VERTEX, bloom_up_fragment())
+    Gl.use_program(up)
+    Gl.set1i(Gl.uniform(up, "u_source"), SOURCE_UNIT.to_i32())
+    Bloom {
+        levels
+        down: FilterProgram { id: down, texel: Gl.uniform(down, "u_texel"), threshold: Gl.uniform(down, "u_threshold") }
+        up: FilterProgram { id: up, texel: Gl.uniform(up, "u_texel"), threshold: -1 }
+    }
+}
+
+priv fn filter(source: Target, into: Target, texel: i32) needs { Gl } {
+    Gl.bind_texture(SOURCE_UNIT, TEXTURE_2D, source.color)
+    Gl.set2f(texel, 1.0 / source.width.to_f32(), 1.0 / source.height.to_f32())
+    into.begin()
+    Gl.draw_arrays(TRIANGLES, 0, 3)
+}
+
+/// Returns the glow image for `scene`. Expects depth testing off and a vertex array bound.
+pub fn Bloom.render(mut b: Bloom, scene: Target) -> Target needs { Gl } {
+    Gl.use_program(b.down.id)
+    let source = scene
+    for i in 0..LEVELS {
+        b.levels[i].resize(std.num.max(source.width / 2, 1), std.num.max(source.height / 2, 1))
+        Gl.set1f(b.down.threshold, if i == 0 { THRESHOLD } else { 0.0 })
+        filter(source, b.levels[i], b.down.texel)
+        source = b.levels[i]
+    }
+    Gl.use_program(b.up.id)
+    Gl.enable(BLEND)
+    Gl.blend_func(ONE, ONE)
+    for i in 1..LEVELS {
+        let from = LEVELS - i
+        filter(b.levels[from], b.levels[from - 1], b.up.texel)
+    }
+    Gl.disable(BLEND)
+    b.levels[0]
+}

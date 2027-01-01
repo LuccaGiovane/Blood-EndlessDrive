@@ -1,0 +1,30 @@
+/// Adaptive render scale: reacts to sustained slowness only.
+namespace drive.resolution_tests
+
+fn feed(mut r: drive.Resolution, dt: f32, frames: u64) {
+    for _ in 0..frames { r.observe(dt) }
+}
+
+test "a steady display keeps full resolution" {
+    let r = drive.Resolution.new()
+    feed(mut r, 0.0167, 600)
+    assert r.scale == 1.0
+}
+
+test "one hitch or a hidden tab does not lower it" {
+    let r = drive.Resolution.new()
+    feed(mut r, 0.0167, 60)
+    feed(mut r, 0.09, 3)
+    feed(mut r, 4.0, 2)
+    feed(mut r, 0.0167, 60)
+    assert r.scale == 1.0
+}
+
+test "sustained slow frames lower it in steps down to a floor" {
+    let r = drive.Resolution.new()
+    feed(mut r, 0.03, 60)
+    assert r.scale < 1.0
+    assert r.scale > 0.8
+    feed(mut r, 0.03, 2000)
+    assert r.scale == drive.Resolution.FLOOR
+}

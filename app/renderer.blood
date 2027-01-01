@@ -17,6 +17,7 @@ struct SceneProgram {
     travel: i32
     cars: i32
     car_count: i32
+    headlight: i32
     screen: i32
 }
 
@@ -32,6 +33,7 @@ const TEXTURE_SIZE: u64 = 512
 const ALBEDO_UNIT: u32 = 0
 const SURFACE_UNIT: u32 = 1
 const MIRROR_UNIT: u32 = 2
+const BLOOM_UNIT: u32 = 4
 
 pub struct Renderer {
     priv meshes: Vec<GpuMesh>
@@ -41,6 +43,11 @@ pub struct Renderer {
     priv screen: u32
     /// The street upside down, at half resolution, for the wet road.
     priv mirror: Target
+    /// The scene as drawn, then with its samples averaged.
+    priv samples: Multisample
+    priv color: Target
+    priv bloom: Bloom
+    priv composite: u32
 }
 
 priv fn upload_mesh(data: Vec<f32>) -> GpuMesh needs { Gl } {
@@ -52,7 +59,7 @@ priv fn upload_mesh(data: Vec<f32>) -> GpuMesh needs { Gl } {
     Gl.attribute(0, 3, stride, 0, 0)
     Gl.attribute(1, 3, stride, 12, 0)
     Gl.attribute(2, 3, stride, 24, 0)
-    Gl.attribute(3, 2, stride, 36, 0)
+    Gl.attribute(3, 3, stride, 36, 0)
     let instances = Gl.create_buffer()
     Gl.bind_buffer(instances)
     let instance_stride = (drive.INSTANCE_FLOATS * 4).to_i32()
@@ -86,6 +93,10 @@ pub fn Renderer.new() -> Renderer needs { Gl } {
     Gl.set1i(Gl.uniform(scene, "u_surface"), SURFACE_UNIT.to_i32())
     Gl.set1i(Gl.uniform(scene, "u_mirror"), MIRROR_UNIT.to_i32())
     let sky = Gl.program(SCREEN_VERTEX, sky_fragment())
+    let composite = Gl.program(SCREEN_VERTEX, composite_fragment())
+    Gl.use_program(composite)
+    Gl.set1i(Gl.uniform(composite, "u_source"), SOURCE_UNIT.to_i32())
+    Gl.set1i(Gl.uniform(composite, "u_bloom"), BLOOM_UNIT.to_i32())
     Renderer {
         meshes
         scene: SceneProgram {
@@ -95,6 +106,7 @@ pub fn Renderer.new() -> Renderer needs { Gl } {
             travel: Gl.uniform(scene, "u_travel")
             cars: Gl.uniform(scene, "u_cars")
             car_count: Gl.uniform(scene, "u_car_count")
+            headlight: Gl.uniform(scene, "u_headlight")
             screen: Gl.uniform(scene, "u_screen")
         }
         sky: SkyProgram {
@@ -103,7 +115,11 @@ pub fn Renderer.new() -> Renderer needs { Gl } {
             eye: Gl.uniform(sky, "u_eye")
         }
         screen: Gl.create_vertex_array()
-        mirror: Target.new(MIRROR_UNIT)
+        mirror: Target.new(LINEAR_MIPMAP_LINEAR, true)
+        samples: Multisample.new()
+        color: Target.new(LINEAR, false)
+        bloom: Bloom.new()
+        composite
     }
 }
 
@@ -123,18 +139,37 @@ pub struct Frame {
     pub eye: math.Vec3
     /// Distance driven, wrapped to the street's 192 m pattern so shaders keep full precision.
     pub travel: f32
+    /// x, z and heading of the player's headlights.
+    pub headlight: math.Vec3
 }
 
-pub fn Renderer.draw(mut r: Renderer, scene: drive.Scene, f: Frame) needs { Gl } {
+/// Draws a frame at `f`'s size and presents it on a canvas of `canvas_width` by `canvas_height`.
+pub fn Renderer.draw(mut r: Renderer, scene: drive.Scene, f: Frame, canvas_width: i32, canvas_height: i32) needs { Gl } {
     r.draw_mirror(scene, f)
-    Gl.bind_framebuffer(0)
+    r.samples.resize(f.width, f.height)
+    r.color.resize(f.width, f.height)
+    Gl.bind_framebuffer(r.samples.framebuffer)
     r.draw_world(scene, f, false)
+    r.samples.resolve(r.color)
+
+    Gl.disable(DEPTH_TEST)
+    Gl.bind_vertex_array(r.screen)
+    let glow = r.bloom.render(r.color)
+    Gl.bind_framebuffer(0)
+    Gl.viewport(canvas_width, canvas_height)
+    Gl.use_program(r.composite)
+    Gl.bind_texture(SOURCE_UNIT, TEXTURE_2D, r.color.color)
+    Gl.bind_texture(BLOOM_UNIT, TEXTURE_2D, glow.color)
+    Gl.draw_arrays(TRIANGLES, 0, 3)
+    // Leave no image bound that the next frame draws into.
+    Gl.bind_texture(SOURCE_UNIT, TEXTURE_2D, 0)
+    Gl.bind_texture(BLOOM_UNIT, TEXTURE_2D, 0)
 }
 
 /// Renders what the road reflects. Half resolution is enough because the asphalt blurs it, and the
 /// mip chain built afterwards supplies that blur.
 priv fn Renderer.draw_mirror(mut r: Renderer, scene: drive.Scene, f: Frame) needs { Gl } {
-    r.mirror.resize(MIRROR_UNIT, std.num.max(f.width / 2, 1), std.num.max(f.height / 2, 1))
+    r.mirror.resize(std.num.max(f.width / 2, 1), std.num.max(f.height / 2, 1))
     // The scene shader samples this unit, and a pass may not read the image it writes.
     Gl.bind_texture(MIRROR_UNIT, TEXTURE_2D, 0)
     Gl.bind_framebuffer(r.mirror.framebuffer)
@@ -142,18 +177,18 @@ priv fn Renderer.draw_mirror(mut r: Renderer, scene: drive.Scene, f: Frame) need
     Gl.front_face(CLOCKWISE)
     let eye = math.Vec3.new(f.eye.x, -f.eye.y, f.eye.z)
     let view_projection = drive.mirror_in_road(f.view_projection)
-    r.draw_world(scene, Frame { width: r.mirror.width, height: r.mirror.height, view_projection, eye, travel: f.travel }, true)
+    r.draw_world(scene, Frame { width: r.mirror.width, height: r.mirror.height, view_projection, eye, travel: f.travel, headlight: f.headlight }, true)
     Gl.front_face(COUNTER_CLOCKWISE)
     Gl.bind_texture(MIRROR_UNIT, TEXTURE_2D, r.mirror.color)
     Gl.generate_mipmap(TEXTURE_2D)
 }
 
-/// Draws the city and sky into the current framebuffer. `above_road` leaves out the road itself,
+/// Draws the city and sky into the current framebuffer. The mirror pass leaves out the road,
 /// which would hide everything from a camera below it.
-priv fn Renderer.draw_world(r: Renderer, scene: drive.Scene, f: Frame, above_road: bool) needs { Gl } {
+priv fn Renderer.draw_world(r: Renderer, scene: drive.Scene, f: Frame, mirrored: bool) needs { Gl } {
     Gl.viewport(f.width, f.height)
     Gl.clear(COLOR_BIT | DEPTH_BIT)
-    r.draw_scene(scene, f, above_road)
+    r.draw_scene(scene, f, mirrored)
     r.draw_sky(f)
 }
 
@@ -168,7 +203,7 @@ priv fn Renderer.draw_sky(r: Renderer, f: Frame) needs { Gl } {
     Gl.draw_arrays(TRIANGLES, 0, 3)
 }
 
-priv fn Renderer.draw_scene(r: Renderer, scene: drive.Scene, f: Frame, above_road: bool) needs { Gl } {
+priv fn Renderer.draw_scene(r: Renderer, scene: drive.Scene, f: Frame, mirrored: bool) needs { Gl } {
     Gl.enable(DEPTH_TEST)
     Gl.depth_func(LESS_OR_EQUAL)
     Gl.enable(CULL_FACE)
@@ -177,10 +212,11 @@ priv fn Renderer.draw_scene(r: Renderer, scene: drive.Scene, f: Frame, above_roa
     Gl.set3f(r.scene.eye, f.eye.x, f.eye.y, f.eye.z)
     Gl.set1f(r.scene.travel, f.travel)
     Gl.set2f(r.scene.screen, f.width.to_f32(), f.height.to_f32())
+    Gl.set3f(r.scene.headlight, f.headlight.x, f.headlight.y, f.headlight.z)
     Gl.set4fv(r.scene.cars, scene.footprints)
     Gl.set1i(r.scene.car_count, (scene.footprints.len() / 4).to_i32())
     for kind in drive.MeshKind.ALL {
-        if above_road && (kind == drive.MeshKind.Ground || kind == drive.MeshKind.CrossStreet) { continue }
+        if mirrored && !kind.is_mirrored() { continue }
         let batch = scene.batch(kind)
         if batch.len() == 0 { continue }
         let mesh = r.meshes[kind.slot()]
